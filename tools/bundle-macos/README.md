@@ -89,7 +89,7 @@ Harness Brand.
 It refuses anything but macOS on Apple Silicon, copies with `ditto`, removes the
 `com.apple.quarantine` flag from its own installed folder only, links the skill into
 Claude Code (asking before it replaces another `harness-slides` there, never deleting
-that install's files; a real folder is moved aside), checks each tool runs, runs
+that install's files; a real folder is moved to `~/.claude/harness-slides.before-bundle.<time>`), checks each tool runs, runs
 `doctor`, and signs in to Google: skipped when `gcloud auth print-access-token` and
 `drive check` already pass, otherwise `gcloud auth login --enable-gdrive-access --force`
 opens the browser. It ends with example prompts. It changes no shell startup files or

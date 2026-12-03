@@ -116,7 +116,8 @@ say "Installed $(sed -n 's/.*"commit": *"\([^"]\{12\}\).*/\1/p' "$dest/bundle.js
 step "Linking into Claude Code"
 mkdir -p "$skills"
 if [ "$replace_link" = 1 ] && [ ! -L "$link" ]; then
-  aside="$link.before-bundle.$(date +%Y%m%d%H%M%S)"
+  # Outside the skills folder, so Claude Code does not load it as a second harness-slides.
+  aside="$HOME/.claude/harness-slides.before-bundle.$(date +%Y%m%d%H%M%S)"
   mv "$link" "$aside"; say "Moved the existing $link aside to $aside (nothing deleted)."
 fi
 ln -sfn "$runtime" "$link"
