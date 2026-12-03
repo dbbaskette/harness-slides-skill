@@ -43,7 +43,7 @@ this engine. Apply its selected contract and assets; do not mix identities.
 
 | Task | Read |
 | --- | --- |
-| New deck or full rework | [Draft](references/draft.md) it and get the story approved; it says how the look is settled. Then build with [design](references/design.md) and [compositions](references/compositions.md) |
+| New deck or full rework | [Draft](references/draft.md) it and get the story approved; it says how the look is settled, following the [walkthrough](references/design-walkthrough.md), whose checkpoints a studio runner never skips. Then build with [design](references/design.md) and [compositions](references/compositions.md) |
 | Redesign that keeps the content | [Design](references/design.md), [walkthrough](references/design-walkthrough.md) and [proposal](references/proposal.md), then [compositions](references/compositions.md) |
 | Recreate a poster, PDF or another tool's deck in a brand, keeping its look | [Intake](references/intake.md)'s Recreate freedom, then [recreating a source](references/recreate.md) and [compositions](references/compositions.md) |
 | More than about ten content slides, in a harness that runs subagents | Also [parallel build](references/parallel-lead.md), once the walkthrough is approved |

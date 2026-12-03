@@ -63,7 +63,8 @@ a list. Repeated objection/response comparisons can be appropriate; different
 technical relationships in equivalent panels need a specific recomposition
 finding. Geometry signals request judgment and never force variety.
 
-Native-template authoring uses [structured native critique](native-critique.md)
-instead. Custom scenes carry optional intent; new creative work should supply it.
+Native-template authoring requires [structured native critique](native-critique.md)
+against the native revision, actual slide/object IDs and the approved proposal;
+a bulk pixel note does not complete it. Custom scenes carry optional intent; new creative work should supply it.
 Existing tasks keep their recorded guidance; don't rewrite them to meet new
 contracts.
