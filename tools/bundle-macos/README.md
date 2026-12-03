@@ -1,9 +1,14 @@
 # macOS bundle (maintainers)
 
 Builds `dist/harness-slides-macos-arm64-<version>.zip`: Harness Slides with every tool it
-needs, for colleagues on Apple Silicon Macs who should not have to clone the repository
-or install Homebrew, Node, Python, gcloud or Poppler. They unzip it, run `./install.sh`,
-and get the skill in Claude Code with Google Cloud CLI signed in.
+needs, plus Harness Brand, the company brand packs and the Python wheels its rebranding uses,
+for colleagues on Apple Silicon Macs who should not have to clone the repository or install
+Homebrew, Node, Python, gcloud or Poppler. They unzip it, run `./install.sh`, and get Harness
+Slides, Harness Brand and the brand shortcut skills in Claude Code with Google Cloud CLI signed in.
+
+**The zip holds internal company brand assets: share it inside the company only.** The brand
+packs are copied into the zip at build time from the maintainer's brands folder; they are never
+written into this repository (only under the gitignored `dist/`).
 
 This is separate from the repository installer (`scripts/Install-Harness-Slides.sh` →
 `scripts/install.mjs`), which is unchanged and keeps working. The zip is not uploaded
@@ -17,12 +22,18 @@ from the repository root:
 ```sh
 node tools/bundle-macos/build.mjs            # writes dist/harness-slides-macos-arm64-<version>.zip and .sha256
 node tools/bundle-macos/build.mjs --keep-work  # also keeps the staged folder in dist/.work-<pid>/
+node tools/bundle-macos/build.mjs --harness-brand DIR --brand-data DIR   # other sources for the brands
 ```
+
+`--harness-brand` defaults to the installed `~/Library/Application Support/Harness Brand/current`;
+`--brand-data` to the brands folder Harness Brand reports (`harness-brand data`). The build stops
+with a message when either cannot be found.
 
 The zip is built from the committed `HEAD` (uncommitted changes are left out, with a
 warning). It needs network access to nodejs.org, github.com (and its release-asset
-CDN), dl.google.com and registry.npmjs.org. Downloads are cached in `dist/.cache/`
-and verified on every build. Build time is a few minutes; the zip is about 165 MB.
+CDN), dl.google.com, registry.npmjs.org, pypi.org and files.pythonhosted.org. Downloads are
+cached in `dist/.cache/` and verified on every build (the wheels are downloaded each build and
+pinned by sha256 in `bundle.json`). Build time is a few minutes; the zip is about 245 MB.
 
 The build:
 
@@ -34,16 +45,28 @@ The build:
    replaces its `SKILL.md` with `SKILL.md.template`, and runs
    `npm ci --omit=dev --ignore-scripts` with the downloaded Node.
 3. Copies the guidance of the same commit (`SKILL.md`, `references/`, `guidance/`) into
-   `guidance/` with `guidance-source.json` naming the commit. The installed skill starts
-   work with `sync-guidance.mjs start --from-dir <bundle>/guidance`: offline, no Git.
+   `runtime/bundled-guidance/` with `guidance-source.json` naming the commit. The installed
+   skill starts work with `sync-guidance.mjs start --from-dir <bundle>/runtime/bundled-guidance`,
+   and a runtime carrying that folder uses it for any `start` given no folder or revision, so
+   Harness Brand's `guidance start` (which passes only a project) is offline too. No Git.
 4. Copies `pdftoppm` and `pdfinfo` from Homebrew with every non-system library they load,
    rewrites the install names to `@loader_path`, removes Homebrew rpaths, re-signs each
    file ad hoc (`codesign -f -s -`) and adds a fontconfig file pointing at macOS's fonts.
 5. Adds the `wrappers/` (`bin/node`, `python3`, `gcloud`, `pdftoppm`, `pdfinfo`,
-   `harness-slides`), license texts and `THIRD_PARTY_NOTICES.md`, `install.sh` and
-   `README.txt`.
-6. Self-checks with nothing from this Mac on PATH: each tool runs, no Poppler file
-   refers to Homebrew, and an offline guidance start succeeds. Then zips with `ditto`.
+   `harness-slides`; `env.sh` also sets `HARNESS_SLIDES_ROOT` to the bundle's runtime).
+6. Copies Harness Brand into `harness-brand/` without its installed `rebrand/.venv`,
+   `rebrand/.state` and `brand-skills/` (not relocatable; the installer makes them again), and
+   the brands into `brands/`: each brand's `pack/`, `rebrand/`, `apply-brand/` and `sources/`
+   (pack check verifies the sealed sources), plus `icon-libraries/`, `README.md` and `VERSION`;
+   not the brands repository's `.git`, `docs/` or `scripts/`. `brand-shortcuts.txt` lists the
+   shortcut skills from each brand's `rebrand/entry.json`. `pip download`s the rebranding
+   requirements (bundled Python 3.12, macOS arm64, binary only) into `wheels/`. `bundle.json`
+   records the Harness Brand version, the brands' `VERSION` and Git commit, and each wheel's sha256.
+7. License texts and `THIRD_PARTY_NOTICES.md`, `install.sh` and `README.txt`.
+8. Self-checks with nothing from this Mac on PATH: each tool runs, no Poppler file refers to
+   Homebrew, offline guidance starts succeed both ways, the bundled Harness Brand runs and finds
+   every brand usable, and the rebranding requirements install offline from `wheels/`. Then zips
+   with `ditto`.
 
 ## Updating pins
 
@@ -66,11 +89,15 @@ commit records the same manifest; the zip itself is not byte-reproducible.
 harness-slides-macos-arm64-<version>/
   install.sh  README.txt  THIRD_PARTY_NOTICES.md
   payload/    -> copied to ~/Library/Application Support/Harness Slides Bundle/
-    bin/      wrappers: put bin/ first on PATH, set CLOUDSDK_PYTHON and FONTCONFIG_FILE, exec the tool
+    bin/      wrappers: put bin/ first on PATH, set CLOUDSDK_PYTHON, FONTCONFIG_FILE and HARNESS_SLIDES_ROOT, exec the tool
     runtime/  the skill (Claude Code links ~/.claude/skills/harness-slides here)
-    guidance/ guidance pinned to this zip
+      bundled-guidance/  guidance pinned to this zip
     vendor/   node, python, gcloud, poppler
-    licenses/ bundle.json  THIRD_PARTY_NOTICES.md
+    harness-brand/  Harness Brand release, installed by its own installer
+    brands/   the brand packs (Harness Brand's brands folder)
+    wheels/   Python wheels for Harness Brand's rebranding runtime
+    installer/rewrite-harness-brand.mjs  brand-shortcuts.txt
+    licenses/ bundle.json  THIRD_PARTY_NOTICES.md  install-state (written by install.sh)
 ```
 
 The runtime is unchanged: it finds `python3`, `pdftoppm`, `pdfinfo` and `gcloud` by name,
@@ -78,9 +105,9 @@ and the bundled `bin/node` puts the bundle's `bin/` first on PATH for everything
 The installed `SKILL.md` names the installed folder (filled in by `install.sh`) and tells
 the agent to run every command with `<bundle>/bin/node`.
 
-Not bundled: LibreOffice (optional, for local previews: `brew install --cask libreoffice`;
-the wrappers use `/Applications/LibreOffice.app` when `soffice` is not on PATH) and
-Harness Brand.
+Not bundled: LibreOffice (optional, for local previews and brand restyling's visual page
+review: `brew install --cask libreoffice`; the wrappers use `/Applications/LibreOffice.app`
+when `soffice` is not on PATH). Google renders work without it after sign-in.
 
 ## install.sh
 
@@ -108,6 +135,31 @@ run is stopped, the previous install is put back (now or on the next run), and l
 of stopped runs are removed. `--uninstall` says where a folder moved aside by `--force` is
 and offers to put it back (a y/N question in Terminal; `--restore-previous` without asking).
 
+### Harness Brand
+
+After Harness Slides is linked and checked, `install.sh` verifies `wheels/` against
+`bundle.json` and runs Harness Brand's own installer with the bundled node
+(`install-mac.mjs --yes --data <bundle>/brands`), with `BRAND_PYTHON` the bundled Python and
+`PIP_NO_INDEX=1`/`PIP_FIND_LINKS=<bundle>/wheels`, so `rebrand setup` builds its venv offline
+(a `git` stand-in on PATH keeps the CLT install dialog from opening for its revision lookup).
+Harness Brand lands at its standard place (`~/Library/Application Support/Harness Brand`),
+links `harness-brand` and the shortcuts (`broadcom-brand`, `tanzu-brand`,
+`true-source-brand`) into `~/.claude/skills` and `~/.codex/skills`, and records the brands
+folder in `~/.config/harness-brand/data`. Then `installer/rewrite-harness-brand.mjs` points
+the commands its skill files tell the agent to run at the bundle (`"<bundle>/bin/node"
+scripts/harness-brand.mjs`, `"<bundle>/bin/python3" scripts/brand.py`) and adds a note to run
+`node`, `python3` and `gcloud` from `<bundle>/bin/`; it stops the install with an error when an
+expected command is missing, so a Harness Brand release that words them differently is caught.
+Running Harness Brand's `rebrand setup` by hand regenerates the shortcut skills without those
+changes: re-run `install.sh` instead.
+
+Before changing anything it asks (y/N; no terminal: stops; `--force`: goes ahead) when Harness
+Brand was installed by something else, the brands-folder setting names another folder, or a
+shortcut name links elsewhere. It stops when `harness-brand` or a shortcut name is a real folder
+it did not make. `install-state` in the bundle records what it set up; `--uninstall` puts the
+brands-folder setting back (or removes it), and only when the bundle installed Harness Brand
+removes it and every skill link into it.
+
 The `bin/` wrappers follow links to themselves, so linking e.g. `~/bin/gcloud` to
 `<bundle>/bin/gcloud` works.
 
@@ -120,5 +172,8 @@ cd "$tmp"/harness-slides-macos-arm64-*/
 env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin bash install.sh --skip-login
 b="$tmp/home/Library/Application Support/Harness Slides Bundle"
 env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$b/bin/harness-slides" doctor
+cd "$tmp/home/Library/Application Support/Harness Brand/current"
+env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$b/bin/node" scripts/harness-brand.mjs doctor
+cd "$tmp"/harness-slides-macos-arm64-*/
 env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin bash install.sh --uninstall
 ```

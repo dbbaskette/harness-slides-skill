@@ -125,7 +125,9 @@ See [development setup and checks](docs/development.md),
 
 For colleagues on Apple Silicon Macs without Git or Homebrew, a maintainer can build
 a self-contained zip (Harness Slides plus Node.js, Python, Google Cloud CLI and
-Poppler) that installs into Claude Code with `./install.sh`. It is separate from the
+Poppler, with Harness Brand and the maintainer's brand packs) that installs into
+Claude Code with `./install.sh`. The brand packs are copied in at build time only and
+never committed here; the zip is for use inside the company. It is separate from the
 installer above. See [the macOS bundle guide](tools/bundle-macos/README.md).
 
 ## Working with brands
