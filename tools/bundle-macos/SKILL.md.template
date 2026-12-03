@@ -38,7 +38,7 @@ it, render previews through Google with `--renderer google`.
 Guidance ships with this install; it is never fetched from GitHub. For new work, run:
 
 ```sh
-"@BUNDLE@/bin/node" "@BUNDLE@/runtime/scripts/sync-guidance.mjs" start --from-dir "@BUNDLE@/guidance" --project "<content-project>"
+"@BUNDLE@/bin/node" "@BUNDLE@/runtime/scripts/sync-guidance.mjs" start --from-dir "@BUNDLE@/runtime/bundled-guidance" --project "<content-project>"
 ```
 
 The result returns guidance entry/revision, task, and the installed runtime's
@@ -72,6 +72,24 @@ guidance for existing work starts a new task and requires rechecking the
 affected review conclusions. Wherever the guidance says to update with the
 trusted shell installer, this install updates by running a newer bundle's
 `install.sh` instead.
+
+## Branded decks
+
+This install includes Harness Brand and the brands
+@BRAND_IDS@ (ids as Harness Brand names them; TrueSource is `truesource`).
+A branded deck goes through Harness Brand: use its `harness-brand` skill, and
+run its commands with the bundled Node from that skill's folder:
+
+```sh
+"@BUNDLE@/bin/node" scripts/harness-brand.mjs guidance start --skill slides --project "<content-project>" --brand <id>
+```
+
+That starts this install's bundled guidance with the brand's steps (no network
+or Git), and the brand's contract comes from
+`contract export --medium slides --brand <id> ...`. Wherever Harness Brand
+prints `node ...`, `python3 ...` or `gcloud ...`, run the same-named command in
+`@BUNDLE@/bin/`. To restyle an existing Google Slides deck or Doc in a brand,
+use that brand's shortcut skill (for example `true-source-brand`).
 
 ## Google access
 

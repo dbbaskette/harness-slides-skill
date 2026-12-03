@@ -10,6 +10,8 @@
 #   ./install.sh --uninstall --restore-previous
 #                              also put back a harness-slides folder an earlier --force moved aside
 #
+# It also installs Harness Brand with its own installer, the brand shortcut skills and the bundled brands folder,
+# asking first when another Harness Brand or brands folder is set up (--force: without asking).
 # It changes nothing else: no shell startup files, no system settings, no other skill installs.
 set -euo pipefail
 
@@ -20,7 +22,7 @@ for arg in "$@"; do
     --force) force=1 ;;
     --uninstall) uninstall=1 ;;
     --restore-previous) restore_previous=1 ;;
-    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -47,6 +49,30 @@ runtime="$dest/runtime"
 aside_prefix="$HOME/.claude/harness-slides.before-bundle."
 staging_prefix="$parent/.Harness Slides Bundle.installing."
 previous_prefix="$parent/.Harness Slides Bundle.previous."
+
+# Harness Brand: where its own installer puts it, the file that records its brands folder, and the
+# skills folders it links into. What this bundle set up is recorded in the bundle's install-state, carried across
+# upgrades, so --uninstall removes only that.
+hb_shared="$parent/Harness Brand"
+hb_current="$hb_shared/current"
+hb_pointer="${XDG_CONFIG_HOME:-$HOME/.config}/harness-brand/data"
+brands_dir="$dest/brands"
+state_file="$dest/install-state"
+codex_home="${CODEX_HOME:-$HOME/.codex}"
+hb_skill_dirs=("$HOME/.claude/skills" "$codex_home/skills" "$HOME/.agents/skills")
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR/skills" != "$HOME/.claude/skills" ]; then hb_skill_dirs+=("$CLAUDE_CONFIG_DIR/skills"); fi
+state_get() { if [ -f "$state_file" ]; then sed -n "s/^$1=//p" "$state_file" | head -1; fi; }
+# Whether $1 is a link into the Harness Brand install (its current release, a version folder or a brand shortcut),
+# named as written or through the folder's real path (Harness Brand writes some links with the real path).
+links_into_hb() {
+  local target real
+  [ -L "$1" ] || return 1
+  target="$(readlink "$1")"
+  case "$target" in "$hb_shared"|"$hb_shared"/*) return 0 ;; esac
+  real="$(cd "$hb_shared" 2>/dev/null && pwd -P || true)"
+  if [ -n "$real" ]; then case "$target" in "$real"|"$real"/*) return 0 ;; esac; fi
+  return 1
+}
 
 # Folders left by an install that was stopped part-way. One whose installer is still running is left alone. If the
 # bundle folder itself is missing, the newest previous copy is put back first, so a stopped upgrade loses nothing.
@@ -75,8 +101,43 @@ link_state() {
   else echo none; fi
 }
 
+# Undo what this bundle set up for Harness Brand: the brands-folder setting while it names the bundle's brands (the earlier
+# setting is put back), and, only when this bundle installed Harness Brand, its install and every skill link into it.
+uninstall_brands() {
+  local owned pointer_before dir item
+  owned="$(state_get hb_installed_by_bundle)"
+  pointer_before="$(state_get pointer_before)"
+  if [ -f "$hb_pointer" ] && [ "$(head -1 "$hb_pointer")" = "$brands_dir" ]; then
+    if [ -n "$pointer_before" ]; then
+      printf '%s\n' "$pointer_before" > "$hb_pointer"; say "Harness Brand's brands folder is set back to $pointer_before"
+    else
+      rm "$hb_pointer"; rmdir "$(dirname "$hb_pointer")" 2>/dev/null || true; say "Removed Harness Brand's brands folder setting $hb_pointer"
+    fi
+  fi
+  if [ "$owned" != 1 ]; then
+    say "Left Harness Brand at $hb_shared installed: it was there before this bundle. Its skill files and rebranding"
+    say "runtime were set up with this bundle's node and Python, which are being removed: install Harness Brand again with"
+    say "its own installer (or run its \"rebrand setup\") before you use it."
+    return 0
+  fi
+  for dir in "${hb_skill_dirs[@]}"; do
+    [ -d "$dir" ] || continue
+    for item in "$dir"/*; do
+      if links_into_hb "$item"; then rm "$item"; say "Removed the skill link $item"; fi
+    done
+  done
+  if [ -L "$hb_current" ]; then rm "$hb_current"; fi
+  if [ -d "$hb_shared/versions" ]; then rm -rf "$hb_shared/versions"; fi
+  if [ -d "$HOME/Library/Caches/harness-brand" ]; then rm -rf "$HOME/Library/Caches/harness-brand"; fi
+  if rmdir "$hb_shared" 2>/dev/null; then say "Removed Harness Brand ($hb_shared)"
+  elif [ -d "$hb_shared" ]; then say "Removed Harness Brand's installed code; kept $hb_shared, which holds your other files: $(ls -A "$hb_shared" | tr '\n' ' ')"
+  fi
+  if [ "$(state_get codex_created)" = 1 ]; then rmdir "$codex_home/skills" "$codex_home" 2>/dev/null || true; fi
+}
+
 if [ "$uninstall" = 1 ]; then
   step "Uninstalling Harness Slides bundle"
+  if [ "$(state_get brands)" = 1 ]; then uninstall_brands; fi
   case "$(link_state)" in
     bundle) rm "$link"; say "Removed the Claude Code skill link $link" ;;
     other) say "Left $link alone: it is not this bundle's link." ;;
@@ -138,6 +199,69 @@ case "$(link_state)" in
     else die "Left the existing skill in place; nothing was installed. Re-run in Terminal to answer, or with --force."
     fi ;;
 esac
+
+# Harness Brand: decide before changing anything. What this bundle set up before is carried forward.
+with_brands=1
+if [ ! -d "$payload/harness-brand" ] || [ ! -d "$payload/brands" ] || [ ! -f "$payload/brand-shortcuts.txt" ]; then
+  die "This zip is incomplete: it has no Harness Brand or brands in payload/. Unzip it again; nothing was changed."
+fi
+if [ "$with_brands" = 1 ]; then
+  shortcut_names="$(tr '\n' ' ' < "$payload/brand-shortcuts.txt")"
+  hb_present=0; if [ -e "$hb_current" ] || [ -L "$hb_current" ]; then hb_present=1; fi
+  hb_owned="$(state_get hb_installed_by_bundle)"
+  if [ -z "$hb_owned" ]; then if [ "$hb_present" = 1 ]; then hb_owned=0; else hb_owned=1; fi; fi
+  codex_created="$(state_get codex_created)"
+  if [ -z "$codex_created" ]; then if [ -d "$codex_home" ]; then codex_created=0; else codex_created=1; fi; fi
+  if [ "$(state_get pointer_set)" = 1 ]; then pointer_before="$(state_get pointer_before)"; else pointer_before=""; fi
+  conflicts="" replace_shortcuts=0
+  if [ "$hb_present" = 1 ] && [ "$hb_owned" != 1 ]; then
+    hb_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$hb_current/package.json" 2>/dev/null | head -1 || true)"
+    conflicts="$conflicts
+  - Harness Brand ${hb_version:-(unknown version)} is already installed at $hb_shared. It is updated to the bundled
+    Harness Brand by its own installer (rebranding runs are kept). --uninstall leaves it installed."
+  fi
+  if [ -f "$hb_pointer" ]; then
+    current_data="$(head -1 "$hb_pointer")"
+    if [ "$current_data" != "$brands_dir" ]; then
+      [ "$(state_get pointer_set)" = 1 ] || pointer_before="$current_data"
+      conflicts="$conflicts
+  - Harness Brand uses the brands folder $current_data. It is set to this bundle's brands instead
+    ($hb_pointer); --uninstall sets it back."
+    fi
+  fi
+  for dir in "${hb_skill_dirs[@]}"; do
+    for name in harness-brand $shortcut_names; do
+      item="$dir/$name"
+      if links_into_hb "$item"; then continue
+      elif [ -L "$item" ]; then
+        [ "$name" != harness-brand ] || die "$item links to $(readlink "$item"), not Harness Brand. Move it aside and run again; nothing was installed."
+        conflicts="$conflicts
+  - $item links to $(readlink "$item"). It is pointed at the bundled brand shortcut instead."
+        replace_shortcuts=1
+      elif [ -e "$item" ]; then
+        if [ "$name" = harness-brand ] && grep -q '"name": *"harness-brand"' "$item/package.json" 2>/dev/null; then
+          conflicts="$conflicts
+  - $item is an earlier copy of Harness Brand. Harness Brand's installer replaces it with a link."
+        else
+          die "$item is a folder or file that is not a Harness Brand link. Move it aside and run again; nothing was installed."
+        fi
+      fi
+    done
+  done
+  if [ -n "$conflicts" ]; then
+    say ""
+    say "This bundle installs Harness Brand and the company brands. On this Mac:$conflicts"
+    if [ "$force" = 1 ]; then :
+    elif [ -t 0 ]; then
+      printf 'Go ahead? [y/N] '; read -r answer || answer=
+      case "$answer" in y|Y|yes|YES) ;; *) die "Nothing was installed. Re-run with --force to go ahead without asking." ;; esac
+    else die "Nothing was installed. Re-run in Terminal to answer, or with --force."
+    fi
+  fi
+  if [ -n "${HARNESS_BRAND_DATA:-}" ]; then
+    say "Note: HARNESS_BRAND_DATA is set in this shell ($HARNESS_BRAND_DATA) and overrides the bundled brands for Harness Brand. Unset it to use them."
+  fi
+fi
 
 step "Copying the bundle to $dest"
 mkdir -p "$parent"
@@ -211,6 +335,60 @@ else
   say "  Run it yourself for details: \"$bin/harness-slides\" doctor"
 fi
 
+# Harness Brand's own installer, run with the bundled node, the bundled brands folder and the bundled Python, its
+# rebranding runtime installed from the bundled wheels only (no network). Then the commands its skill files tell the
+# agent to run are pointed at the bundled tools.
+brand_failed=""
+write_state() {
+  {
+    printf '# Written by the Harness Slides bundle install.sh: what it set up for Harness Brand, for --uninstall.\n'
+    printf 'brands=1\nhb_installed_by_bundle=%s\npointer_set=1\npointer_before=%s\ncodex_created=%s\n' "$hb_owned" "$pointer_before" "$codex_created"
+  } > "$state_file"
+}
+install_brands() {
+  local shim flag="" shortcuts name claude_skills wheels_url
+  # Recorded first, so --uninstall can undo whatever part of this gets done.
+  write_state
+  if ! "$bin/node" -e '
+const fs = require("fs"), path = require("path"), crypto = require("crypto"), [dest] = process.argv.slice(1);
+const listed = JSON.parse(fs.readFileSync(path.join(dest, "bundle.json"), "utf8")).wheels || {};
+const dir = path.join(dest, "wheels"), names = Object.keys(listed).sort();
+if (!names.length || JSON.stringify(fs.readdirSync(dir).sort()) !== JSON.stringify(names)) throw new Error("wheels/ does not match bundle.json");
+for (const name of names) if (crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, name))).digest("hex") !== listed[name]) throw new Error(name + " does not match its sha256 in bundle.json");
+' "$dest"; then say "  FAILED: the bundled Python wheels do not match bundle.json."; return 1; fi
+  say "  ok  wheels match bundle.json"
+  # Harness Brand's rebranding setup asks git for the brands folder's revision; the bundled folder is no Git checkout,
+  # and on a Mac without the Command Line Tools /usr/bin/git would open an install dialog. A stand-in answers "no".
+  shim="$dest/.git-stand-in.$$"
+  if ! { rm -rf "$shim" && mkdir "$shim" && printf '#!/bin/sh\nexit 1\n' > "$shim/git" && chmod 755 "$shim/git"; }; then
+    say "  FAILED: could not prepare $shim."; return 1
+  fi
+  if [ "$replace_shortcuts" = 1 ]; then flag=--replace-brand-shortcuts; fi
+  # pip splits PIP_FIND_LINKS at spaces, and the bundle lives under "Application Support": give it a file: URL.
+  wheels_url="$("$bin/node" -e 'console.log(require("url").pathToFileURL(process.argv[1]).href)' "$dest/wheels")"
+  [ -n "$wheels_url" ] || { say "  FAILED: could not name the wheels folder for pip."; return 1; }
+  if ! env -u HARNESS_BRAND_DATA PATH="$shim:$bin:$PATH" BRAND_PYTHON="$dest/vendor/python/bin/python3" \
+      PIP_NO_INDEX=1 PIP_FIND_LINKS="$wheels_url" PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CONFIG_FILE=/dev/null \
+      "$bin/node" "$dest/harness-brand/scripts/install-mac.mjs" --yes --data "$brands_dir" $flag 2>&1 | sed 's/^/  /'; then
+    rm -rf "$shim"; say "  FAILED: Harness Brand's installer did not finish (see above)."; return 1
+  fi
+  rm -rf "$shim"
+  shortcuts="$(tr '\n' ',' < "$dest/brand-shortcuts.txt")"
+  if ! "$bin/node" "$dest/installer/rewrite-harness-brand.mjs" --bundle "$dest" --harness-brand "$hb_current" --shortcuts "$shortcuts" 2>&1 | sed 's/^/  /'; then
+    say "  FAILED: Harness Brand's commands could not be pointed at the bundled tools."; return 1
+  fi
+  claude_skills="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+  for name in harness-brand $shortcut_names; do
+    if links_into_hb "$claude_skills/$name" && [ -e "$claude_skills/$name/SKILL.md" ]; then say "  ok  $claude_skills/$name"
+    else say "  FAILED: $claude_skills/$name is not linked to Harness Brand."; return 1; fi
+  done
+  if ! "$bin/node" "$hb_current/scripts/harness-brand.mjs" brands 2>&1 | sed 's/^/  /'; then say "  FAILED: Harness Brand does not list the brands."; return 1; fi
+}
+if [ "$with_brands" = 1 ]; then
+  step "Installing Harness Brand and the company brands"
+  if ! install_brands; then brand_failed=1; fi
+fi
+
 login_hint="\"$bin/gcloud\" auth login --enable-gdrive-access --force"
 drive_ok() { "$bin/harness-slides" drive check >/dev/null 2>&1; }
 if [ "$skip_login" = 1 ]; then
@@ -258,6 +436,25 @@ Google sign-in (again, or as another account)
 
 Upgrade: unzip a newer bundle and run its ./install.sh.  Remove: ./install.sh --uninstall
 EOF
+if [ "$with_brands" = 1 ]; then
+  cat <<EOF
+
+Branded decks (Harness Brand with the company brands: $("$bin/node" -e 'console.log(require(process.argv[1]).brands.ids.join(", "))' "$dest/bundle.json" 2>/dev/null || true))
+  /harness-slides Create a TrueSource-branded Google Slides deck from notes.md and save it to my Google Drive
+  /harness-slides Create a Broadcom-branded PowerPoint deck from brief.md for a customer briefing
+  /true-source-brand <Google Slides URL>    restyle an existing deck as a TrueSource copy
+  Shortcuts: $(printf '/%s ' $shortcut_names)
+
+LibreOffice is optional: it gives local previews and brand restyling's visual page review on this
+Mac (brew install --cask libreoffice). Google renders work without it once you are signed in.
+
+This install holds internal company brand assets: do not share the zip outside the company.
+EOF
+fi
+if [ -n "$brand_failed" ]; then
+  printf '\nERROR: Harness Brand was not fully installed (see "Installing Harness Brand" above). Harness Slides works\nwithout it; re-run ./install.sh, and if it persists, send the output above to whoever gave you this zip.\n' >&2
+  exit 1
+fi
 if [ -n "$failed" ]; then
   printf '\nERROR: these bundled tools did not run:%s. Harness Slides may not work until this is fixed;\nre-run ./install.sh, and if it persists, send the output above to whoever gave you this zip.\n' "$failed" >&2
   exit 1

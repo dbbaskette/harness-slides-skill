@@ -3,26 +3,44 @@ Harness Slides @VERSION@ for macOS (Apple Silicon)
 
 Harness Slides is a Claude Code skill that builds editable PowerPoint and Google Slides decks.
 This folder carries everything it needs: Node.js, Python, Google Cloud CLI and Poppler.
+It also carries Harness Brand and the company brands (@BRAND_IDS@), so you can
+build branded decks and restyle existing Google Slides decks or Docs in a brand.
+
+INTERNAL: this zip contains internal company brand assets. Do not share it, or anything
+in it, outside the company.
+
 You do not need Homebrew, Git or any other install.
 
 Install
-  1. Open Terminal and go to this folder, e.g.:  cd ~/Downloads/harness-slides-macos-arm64-@VERSION@
+  1. Open Terminal and go to this folder, e.g.:  cd ~/Downloads/@FOLDER@
   2. Run:  ./install.sh
      (if macOS refuses to run it, use:  bash install.sh)
   3. At the end your browser opens to sign in to Google, so Harness Slides can create Google
      Slides decks in your Drive. Use --skip-login to do that later.
   4. Start a new Claude Code session and type:  /harness-slides Create a deck from brief.md
 
+Branded examples (in a new Claude Code session)
+  /harness-slides Create a TrueSource-branded Google Slides deck from notes.md and save it to my Google Drive
+  /harness-slides Create a Broadcom-branded PowerPoint deck from brief.md for a customer briefing
+  /true-source-brand <Google Slides URL>     restyle an existing deck as a TrueSource copy
+  Brand shortcuts: /broadcom-brand, /tanzu-brand, /true-source-brand
+
 What install.sh changes
   - Copies the bundle to ~/Library/Application Support/Harness Slides Bundle
   - Links it into Claude Code as ~/.claude/skills/harness-slides (asks first if another
     harness-slides skill is there; never deletes it)
+  - Installs Harness Brand with its own installer at ~/Library/Application Support/Harness Brand,
+    links it and the brand shortcuts into ~/.claude/skills (and ~/.codex/skills), and records
+    the bundled brands folder in ~/.config/harness-brand/data. It asks first if you already
+    have Harness Brand or another brands folder.
   - Removes macOS's download quarantine flag from that installed bundle folder only, so the
     bundled tools can run
   - Nothing else: no shell startup files, no system settings
 
-Optional: LibreOffice (brew install --cask libreoffice) lets Harness Slides preview PowerPoint
-decks locally without Google. Without it, previews render through Google Drive.
+Optional: LibreOffice (brew install --cask libreoffice). It lets Harness Slides preview
+PowerPoint decks on this Mac without Google. Without it, previews render through Google
+Drive once you are signed in.
+Brand restyling also uses it for its visual page review; Google renders work without it.
 
 Upgrade: run install.sh from a newer bundle.   Remove: ./install.sh --uninstall
 (add --restore-previous to put back a harness-slides skill folder the install had moved aside)

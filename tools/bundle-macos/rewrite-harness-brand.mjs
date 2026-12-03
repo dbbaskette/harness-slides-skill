@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+// Run by install.sh after Harness Brand's own installer: points the commands that Harness Brand's skill files tell the
+// agent to run at the bundle's tools, since a colleague's Mac may have no node and only the python3 stub of the Command
+// Line Tools. Changes the installed release behind <Harness Brand>/current only, and stops with an error naming the file
+// when an expected command is missing, so a Harness Brand release that words them differently is caught at install.
+//
+//   node rewrite-harness-brand.mjs --bundle DIR --harness-brand <shared>/current --shortcuts a-brand,b-brand
+import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+
+const { values } = parseArgs({ options: { bundle: { type: 'string' }, 'harness-brand': { type: 'string' }, shortcuts: { type: 'string', default: '' } } });
+if (!values.bundle || !values['harness-brand']) { console.error('Give --bundle DIR and --harness-brand DIR.'); process.exit(2); }
+const bundle = values.bundle, root = realpathSync(values['harness-brand']);
+const node = `"${bundle}/bin/node"`, python = `"${bundle}/bin/python3"`, gcloud = `"${bundle}/bin/gcloud"`;
+const note = `> **In this install** run \`node\`, \`python3\` and \`gcloud\` as ${node}, ${python} and ${gcloud}, including in the commands \`guidance\` and other Harness Brand commands print.`;
+
+// [file, [[pattern, replacement, already-rewritten text]...], insert the note?]
+const nodeHere = [/(?<![\w/".-])node scripts\/harness-brand\.mjs/g, `${node} scripts/harness-brand.mjs`, `${node} scripts/harness-brand.mjs`];
+const nodeNamed = [/(?<![\w/".-])node <Harness Brand>\/scripts\/harness-brand\.mjs/g, `${node} <Harness Brand>/scripts/harness-brand.mjs`, `${node} <Harness Brand>/scripts/harness-brand.mjs`];
+const pythonShortcut = [/(?<![\w/".-])python3 scripts\/brand\.py/g, `${python} scripts/brand.py`, `${python} scripts/brand.py`];
+const shortcuts = values.shortcuts.split(',').map(name => name.trim()).filter(Boolean);
+const files = [
+  ['SKILL.md', [nodeHere], true],
+  ['references/rebranding.md', [nodeHere, pythonShortcut], false],
+  ['references/harness-slides.md', [nodeNamed], false],
+  ['references/slide-review.md', [nodeNamed], false],
+  ...shortcuts.map(name => [`brand-skills/${name}/SKILL.md`, [pythonShortcut], true]),
+];
+
+const problems = [], changed = [];
+for (const [name, rules, withNote] of files) {
+  const path = join(root, name);
+  if (!existsSync(path)) { problems.push(`${name}: missing`); continue; }
+  let text = readFileSync(path, 'utf8');
+  const before = text;
+  for (const [pattern, replacement, done] of rules) {
+    const found = text.match(pattern)?.length ?? 0;
+    if (!found && !text.includes(done)) { problems.push(`${name}: expected "${pattern.source.replace(/^\(\?<!\[[^\]]*\]\)/, '').replaceAll('\\', '')}"`); continue; }
+    text = text.replace(pattern, replacement);
+  }
+  if (withNote && !text.includes(note)) {
+    // After the first top-level heading.
+    const heading = /^# .*$/m.exec(text);
+    if (!heading) { problems.push(`${name}: no "# " heading to put the note under`); continue; }
+    const at = heading.index + heading[0].length;
+    text = `${text.slice(0, at)}\n\n${note}${text.slice(at)}`;
+  }
+  if (text !== before) { writeFileSync(path, text); changed.push(name); }
+}
+if (problems.length) {
+  console.error(`Harness Brand's skill files are not as this bundle expects (${root}):\n  ${problems.join('\n  ')}\nThe bundled tools are not named in them; rebuild the bundle for this Harness Brand release.`);
+  process.exit(1);
+}
+console.log(`Pointed Harness Brand's commands at the bundled tools in ${changed.length ? changed.join(', ') : 'no file (already done)'}.`);
