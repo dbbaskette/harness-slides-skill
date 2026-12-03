@@ -2,14 +2,16 @@
 
 For new slides with a brand template or neutral defaults. You describe each slide's structure; the
 compiler places it, fits the text and builds editable native objects. Get the
-[draft](draft.md) approved first, or [the per-slide proposal](design-walkthrough.md)
+[draft](draft.md) approved first, or [the per-slide proposal](proposal.md)
 where there is no draft, and decide what each slide must make the audience
 understand before choosing its structure. The `direction`
 and each slide's `brief` are the only record of those [design](design.md)
-decisions that a composition needs.
+decisions that a composition needs. To recreate a source's look instead, also
+read [recreating a source](recreate.md).
 
 Keep a `presentation-brief.md` beside the composition: the request, audience,
-delivery, the direction, and the user's approval in their own words.
+delivery, the direction, and the user's actual approval of the per-slide design
+in their own words.
 
 ```sh
 node scripts/harness-slides.mjs compose contract --brand brand-contract.json
@@ -48,11 +50,10 @@ meaning. Text and icons may use the brand's ink and on-color roles freely.
 "brief": {"relation": "order", "focal": "step_three", "rhythm": "dense"}
 ```
 
-1. **The title is the claim.** Write it as a sentence the slide then supports,
-   short enough for the title lines the brand allows; most allow one.
-2. **Count the real units.** How many things are on this slide? Take the number
-   from the content, never from a layout.
-3. **Name the relation between them.** It decides the form:
+1. **The title is the claim**, a sentence the slide then supports, short enough
+   for the brand's title lines; most allow one. **Count the real units** from
+   the content, never from a layout.
+2. **Name the relation between them.** It decides the form:
 
 | Relation | The parts are | Draw it as |
 | --- | --- | --- |
@@ -66,18 +67,20 @@ meaning. Text and icons may use the brand's ink and on-color roles freely.
 | `quantity` | a number that matters | the `metric` text role, with its context |
 | `none` | words best read directly | text, a quote or an image |
 
-4. **Name the focal node**, the box or text that carries the claim. The compiler
+3. **Name the focal node**, the box or text that carries the claim. The compiler
    colors it: a box gets the focal fill, a text gets the focal color. Leave its own
    fill and color unset. A slide that compares equals may have none. A focal node
    needs a direction.
-5. **Tag the rhythm:** `anchor` for structure, `dense` for information, `breathing`
+4. **Tag the rhythm:** `anchor` for structure, `dense` for information, `breathing`
    for a pause. Content slides default to dense; cover, section and closing slides
    are anchors and take only `rhythm` in their brief. Four dense slides in a row is
    a finding.
 
 `compile` refuses a relation that is not drawn, a second node in the focal color,
-and a fill outside the direction. Choose `none` when
-the words really are enough; do not draw a diagram to satisfy the rule.
+and a fill outside the direction. Choose `none` when the words really are
+enough; do not draw a diagram to satisfy the rule. Otherwise show a sequence, a
+dependency or a hand-off with nodes and edges, not a sentence that describes it,
+and ownership with regions.
 
 ## Design each slide from its content
 
@@ -88,7 +91,7 @@ from four containers and a handful of leaves:
 | --- | --- |
 | `stack` (row or column) | Things read in order, or side by side |
 | `grid` | Peers of equal weight |
-| `free` | A map, an overlap, [a source's diagram](#recreating-a-source), anything placed by position (fractions of the area) |
+| `free` | A map, an overlap, [a source's diagram](recreate.md), anything placed by position (fractions of the area) |
 | `ring` | Three to eight things around a circle, in order, with an optional `hub` at the center |
 | `box` | A shape with text inside, or a card holding other nodes |
 | `text`, `icon`, `image` | Words, an approved icon by ID, supplied or generated artwork |
@@ -99,6 +102,7 @@ from four containers and a handful of leaves:
 | `chart` | A native bar, line or pie chart in the brand's chart colors, its data editable |
 | `spacer` | Deliberate empty space, and room for an arrow label |
 
+Shapes: `rect`, `roundRect`, `ellipse`, `diamond`, `hexagon`, `chevron`, `can`.
 A box has four looks, set with `style`:
 
 - `tint` is a light surface of its `fill`, or of the neutral when it sets none.
@@ -117,8 +121,26 @@ one of its meanings.
 Supporting cards are `tint` or `bar`; let the one solid shape be the thing to
 look at. A slide of thin outlined boxes reads as a wireframe, and a big outlined
 box with two lines in it reads as empty. Lead a card with its icon, or a badge
-where the brand has no icons, and let a row `align` its cards so they take the
-height their content needs.
+where the brand has no icons.
+
+A box that holds other nodes is a card. Its content starts at the top; set
+`align` to `center` or `end` to place it lower. Centre only when every card in a
+row holds the same amount of text, or their icons and headings stop lining up.
+A card in a shape other than a rectangle holds much less: its content sits
+inside the shape's text area, about half the width of a diamond.
+
+In a row, every child fills the row's height. Set the row's `align` to `start`,
+`center` or `end` and each child takes only the height its content needs.
+
+`weight` shares space between siblings. A node never goes below the size its
+content needs; when that overrides a weight you set, `compile` and `preview`
+report `weight-overridden`. For bars drawn to scale use empty boxes, which have
+no minimum, and put the labels beside them.
+
+The [gallery](gallery.md) has one finished example for each relation. Let the
+content choose the structure. Repeat a layout when two slides hold the
+same kind of content or are meant to be compared, not because the last slide
+used it.
 
 ## Labels on nodes, sentences whole
 
@@ -131,6 +153,10 @@ Without them, use labelled cards, which also draw a `dependency`.
 When the build knows the outline, `compile` refuses a reading deck whose
 point is split across nodes and a live deck's preview reports it: pass
 `--outline outline.json`, or `--project ROOT` for a project made by `outline start`.
+
+Write a configuration field, command, API or file name as a code span in
+backticks, never in a title; read [code in slide text](code-spans.md) before
+writing one.
 
 Show a state, not a drawing of one. `state` on a box or text says what the
 item is:
@@ -153,40 +179,12 @@ across words to cross them out. `compile` refuses words drawn over other words
 and a word wider than its line, which a renderer would break mid-word; widen
 the node or shorten the word. Without the brand font these are warnings.
 
-A box that holds other nodes is a card. Its content starts at the top; set
-`align` to `center` or `end` to place it lower. Centre only when every card in a
-row holds the same amount of text, or their icons and headings stop lining up.
-A card in a shape other than a rectangle holds much less: its content sits
-inside the shape's text area, about half the width of a diamond.
-
-In a row, every child fills the row's height. Set the row's `align` to `start`,
-`center` or `end` and each child takes only the height its content needs.
-
-`weight` shares space between siblings. A node never goes below the size its
-content needs; when that overrides a weight you set, `compile` and `preview`
-report `weight-overridden`. For bars drawn to scale use empty boxes, which have
-no minimum, and put the labels beside them.
-
 Give every content slide `notes`: what the presenter says, and the source
 behind the claim. A deck presented live without them gets a `no-notes` finding.
 
-## Code in slide text
-
-Write a configuration field, command, API or file name as a code span in
-backticks: `` `highAvailability` ``, `` `kubectl get pods` ``,
-`` `values.yaml` ``. Lead with plain English the first time a name appears:
-"High availability (`highAvailability`) is empty or omitted". The span is set
-in the brand's code font (`compose contract --brand` names it; Courier New when
-the brand names none) at the size of its words, as runs in the same text box,
-and is measured in that font, so a long name can be refused as wider than its
-line. Texts, boxes, `subtitle`, `detail`, `caveat` and `source` take code
-spans. Titles, edge labels, badges, tables and charts do not: a title is a
-plain-English claim. A pair of backticks on one line is always a code span;
-write `` \` `` for a literal backtick.
-
 ## Slide furniture
 
-Three things are set on the slide itself, not drawn in the canvas, so they sit
+These are set on the slide itself, not drawn in the canvas, so they sit
 in the same place on every slide:
 
 | Field | What it is |
@@ -199,10 +197,21 @@ in the same place on every slide:
 Each takes its height from the canvas, so use the ones a slide needs. Decide
 once which of them every slide in the deck carries, and keep to it.
 
-## Use the type range
+## Brand roles and the type range
 
-A slide set in one size has no first thing to look at. The brand's roles give a
-range; use it:
+Colours and type sizes are the brand contract's role names. The contract text
+lists them; raw colours and font sizes are refused.
+
+Text with no `textRole` takes the body size the brand sets for how this deck is
+delivered: larger for a live talk, smaller for reading. Keep it. Text is never
+shrunk to fit, and you do not step down to a smaller role to make content fit;
+cut words, split the slide or restructure. The exception is a recreation whose
+user has agreed to smaller type (see [recreating a source](recreate.md)). A live
+deck whose slides are set in the reading size is a defect, and `preview`
+reports it.
+
+A slide set in one size has no first thing to look at. The smaller roles are
+for what they name; use the range:
 
 - `metric` for the one number a slide is about, with its context beside it in
   the body size.
@@ -215,6 +224,8 @@ equal weight. A role's own color gives way to plain ink when the deck's
 direction has given that color a job, and takes the focal color when the node
 is the slide's point.
 
+## Arrows, pictures, icons, tables and charts
+
 `connect` joins two nodes with an arrow. It runs the way the layout does:
 across between the parts of a row, down between the parts of a column. Between
 nodes that are not level a straight arrow slants; set `route` to `elbow` for
@@ -222,7 +233,10 @@ right angles, which suits a fan-out or a tree, or to `curve`. Between two
 children of a `ring` an elbow or a curve turns once around the outside, which
 draws a cycle. A label on an arrow needs room: on a straight arrow it must fit
 the gap between the two nodes, so leave a spacer; on a slanted arrow it is
-placed beside the line, clear of every node.
+placed beside the line, clear of every node. An arrow stays attached to any
+shape, to a text and to an icon with a disc or a ring, so it follows when
+someone moves the node. A text an arrow points at is sized to its words, so the
+arrow meets them.
 
 Words may sit over an `image` only inside a filled box: put the image and
 the box in a `free` container, the image first. `compile` refuses bare text
@@ -230,9 +244,21 @@ and outlined boxes over a picture, because no check can promise they stay
 readable. There is no see-through scrim; a brand may forbid changing a color's
 opacity.
 
-Name a recorded image by its asset ID: `{type:image,id,asset:ID}` or
-`picture:{asset:ID}`. Compile with `--asset-project DIR` when the assets are not
-in the design project. `assets status` lists the IDs.
+Search the brand's icon library for icon IDs. Name a recorded image or icon by
+its asset ID: `{type:image,id,asset:ID}`, `picture:{asset:ID}` or
+`{type:icon,id,asset:ID}`. Record an approved icon with `assets icon ICON_ID
+--id ASSET_ID --brand brand-contract.json`; `assets status` lists the IDs.
+Compile with `--asset-project DIR` when the assets are not in the design project.
+Before building a design-bound deck, run `assets check --project DIR
+--design-project DIR` and resolve what it reports.
+
+An icon keeps the library's colors unless you set its
+`color` and `style`: `solid` is a light icon on a colored disc, `outline` a
+colored icon in a ring, `plain` a colored icon with no container. On a filled
+card use `plain` or `outline` in a color that reads on the fill. Follow the
+brand's own icon rules where it has them. An icon needs its label beside it,
+stands for one thing throughout the deck, and is not repeated across the cards
+of one slide; `preview` reports each of these.
 
 A `table` takes `rows`, the first being the header, and optional `widths` that
 share the width between columns. Each row is as tall as its tallest cell. Keep
@@ -246,15 +272,6 @@ refuses more than the brand has. `title` sits in the chart, `units` titles
 the value axis and `source` is a caption under it. Use a chart when the
 shape of the numbers is the point. For one number use a `metric`; for a few
 exact values, a `table`.
-
-Show a sequence, a dependency or a
-hand-off with nodes and edges, not with a sentence that describes it. Show
-ownership with regions. Use plain text when reading the wording is the point.
-
-The [gallery](gallery.md) has one finished example for each relation. Let the
-content choose the structure. Repeat a layout when two slides hold the
-same kind of content or are meant to be compared, not because the last slide
-used it.
 
 ## Cover, section and closing slides
 
@@ -274,62 +291,6 @@ fill it. Left unfilled the slot renders as an empty panel, so without a
 picture choose a layout with `pictures: 0`. Content slides stay on the default
 layout.
 
-## Recreating a source
-
-When the task is to recreate a source ([intake](intake.md)'s Recreate), its page is
-the design. Do not write an outline or choose a relation: an outline holds no
-layout, and a flow rebuilt from its points comes back as a row of cards.
-
-1. **List what each page draws** before composing: every node with its words;
-   every arrow with where it starts and ends, its style (solid or dashed) and its
-   label; every group or band and what sits in it; what each legend color means.
-2. **Place it as drawn.** Use a `free` container and give each node the position
-   and size it has on the page, as fractions. Join every listed arrow with
-   `connect`: `route: elbow` where several arrows meet one node, `style: dashed`
-   where the source's line is dashed. A container holds at most 12 children; put a
-   row or a band in a nested `stack` or `box` when a page has more.
-3. **Add nothing.** No card around a node that had none, and no icon, heading or
-   padding the source lacks. Give each legend color one brand role and keep it on
-   every slide.
-4. **Check against the list.** Render each slide beside its source page and count:
-   every listed node and arrow is there, running the same way.
-
-Words that belong to no numbered page (a poster's heading, legend, tagline or
-footnote) are kept too: on the slide they describe, or on a cover or closing the
-user agrees to. A panel drawn around a whole page is the slide itself; do not
-redraw it.
-
-A dense page stays one slide. Export the contract for reading delivery. Where its
-words still do not fit and the user has agreed to smaller type, set a node's text
-in the brand's `label` or `caption` role before splitting the page, and say in the
-report which slides use it.
-
-## Brand roles, not values
-
-Colours and type sizes are the brand contract's role names. The contract text
-lists them; raw colours and font sizes are refused.
-
-Text with no `textRole` takes the body size the brand sets for how this deck is
-delivered: larger for a live talk, smaller for reading. Keep it. Do not step
-down to a smaller role to make content fit; cut words, split the slide or
-restructure. The exception is a recreation whose user has agreed to smaller type:
-see [recreating a source](#recreating-a-source). The smaller roles are for what they name: `caption` for a caveat
-or a source, `label` for a heading. A live deck whose slides are set in the
-reading size is a defect, and `preview` reports it. Search the brand's icon
-library for icon IDs. An icon recorded in the asset manifest is placed by its
-asset ID: `{type:icon,id,asset:ID}`, compiled with `--asset-project DIR` when
-the assets are not in the design project. An icon keeps the library's colors unless you set its
-`color` and `style`: `solid` is a light icon on a colored disc, `outline` a
-colored icon in a ring, `plain` a colored icon with no container. On a filled
-card use `plain` or `outline` in a color that reads on the fill. Follow the
-brand's own icon rules where it has them. An icon needs its label beside it,
-stands for one thing throughout the deck, and is not repeated across the cards
-of one slide; `preview` reports each of these. Shapes: `rect`, `roundRect`,
-`ellipse`, `diamond`, `hexagon`, `chevron`, `can`. An arrow stays attached to
-any of them, to a text and to an icon with a disc or a ring, so it follows when
-someone moves the node. A text an arrow points at is sized to its words, so the
-arrow meets them.
-
 ## Build, look, fix
 
 ```sh
@@ -344,8 +305,7 @@ icons and layouts. A fit failure names the node and says how many lines the
 text runs to and how many fit; for a column it lists what each part needs. Fix
 each one by editing the node it names; do not rewrite the file. When it fits,
 the result shows how much of each slide's height the content needs. Then add
-`--output`. Shorten the wording, split the slide or restructure. Text is never
-shrunk to fit.
+`--output`.
 
 `preview` returns native images with findings, and `repair` groups each slide's
 warnings and errors, blocking slides first, for the next round of fixes. Verified bundles reuse the exact
@@ -360,20 +320,15 @@ while it still shows your preview; a replaced receipt is refused. `--pool-size N
 changes the size; `--new-preview-file` makes a separate `Preview: …` file instead.
 A cached render whose pool file moved on has no link; `--refresh` draws it again.
 To keep a preview, rename it in Drive. A cached local render does not verify a
-live deck's current state.
-Use `--renderer local` when
+live deck's current state. Use `--renderer local` when
 LibreOffice is installed and Google is unavailable.
 
-Record the user's actual approval of the per-slide design in
-`presentation-brief.md`, in their words. A composition without `intent` blocks needs no separate
+A composition without `intent` blocks needs no separate
 proposal file. Add `--design-project CONTENT` to `compile` and `preview` when
 slides carry `intent` blocks approved through `design propose`. `compile` then
 checks the design even without `--output`. A file that holds only some of the
 approved slides, neighbours in approved order, adds `--section`. The whole deck
 never takes `--section`: it lists every approved slide.
-
-A deck of more than about ten content slides can be
-[built in parallel](parallel-build.md) where the harness runs subagents.
 
 Work three slides at a time: write three, check them with one `compile`,
 render them with one `preview`, open the three images, revise, and move on.
@@ -392,71 +347,5 @@ no direction, a slide with no brief, a title that reads as a label. They are not
 slide is good. A card that is mostly empty, a diagram crowded into a corner or
 an arrow crossing a label are yours to see.
 
-## Deliver
-
-```sh
-node scripts/harness-slides.mjs compose render --file NEW_DIR --output deck.pptx
-node scripts/harness-slides.mjs drive import --file deck.pptx --name TITLE
-```
-
-Before delivering, run `compose preview` on the finished build without
-`--slide`. Beside the slide images it writes `contact-sheet.png`, every slide
-numbered on one sheet, and `critic.json`, eight yes-or-no questions to answer
-for each slide.
-
-**Have it reviewed by someone who did not draw it.** Where the harness runs
-subagents, hand one the preview directory and nothing else. It reads
-`critic.json`, looks at the contact sheet and then each image, and answers the
-questions; it sees what is on the slide, not what was meant. Where there is no
-subagent, answer them yourself and record the reviewer as `author`.
-
-```sh
-node scripts/harness-slides.mjs compose critique --file PREVIEW_DIR --assessment critique.json
-```
-
-Fill the `answer` template from `critic.json`: `slides` must list every slide
-once with eight boolean `answers` and a slide-specific inspection `note`. Every
-false answer needs a matching finding; true answers have none. An all-pass review
-still answers every question. The command verifies the actual deck and image
-hashes. Legacy packets need a new preview; missing/changed artifacts cannot be
-certified by an empty findings list.
-
-Each no is a finding: `critical` when the slide misleads or its point cannot be
-found, `major` when it is clearly weaker than it should be, `minor` otherwise.
-The critique also names the three weakest slides; this ranking focuses inspection,
-not a mandatory change to each slide. A clean inspected build needs no invented
-repair or extra preview. Current artifact hashes and receipts must still match,
-and the whole-deck review and user checkpoint below still apply.
-A critical finding blocks delivery. Fix the critical and major findings in one
-pass, preview again and have the new render critiqued; undo a fix that causes a
-new finding. A reviewer does not change brand colors or what a slide says.
-
-When the deck is bound to an approved design, review the build against it
-as well: `review --compiled NEW_DIR --output REVIEW --design-project CONTENT`.
-It renders `REVIEW/deck.pptx` and asks, for each slide, whether the visual
-teaches what the design approved. `review --output REVIEW --packets`
-returns every slide's picture and criteria in one call. Inspect each image
-and mark it, answer every criterion with `review --assessment`, then
-`design present` the review. Without LibreOffice, add `--renderer google`
-to `review --compiled`: it renders through Google Drive, and the reviewed
-deck is still `REVIEW/deck.pptx`. Deliver `REVIEW/deck.pptx`. The
-independent `compose critique` still applies.
-
-That is the final review for a composed deck. Note what was found and fixed in
-`presentation-brief.md`, with the deck hash the preview returns. Then show the
-user the contact sheet and the images and wait, as
-[the walkthrough](design-walkthrough.md#show-rendered-output-and-pause-again)
-describes. The preview file and the delivered file are imports of the same
-build.
-
-With a native brand template, titles use layout placeholders. Neutral decks use
-editable titles and neutral layouts. Both use the same writer for native groups,
-attached/routed arrows, tables and charts. Google import preservation still needs
-live acceptance for the actual deck; fixture/package checks do not establish it. Read
-[review](review.md) for a design-bound review, a requested PDF export or an
-editability check.
-
-Hyperlinks are not available in compositions yet. A chart is written as a
-native chart with its own workbook, so its data can be edited in PowerPoint.
-What Google Slides makes of it on import has not been checked; for a deck
-going to Google Slides, look at each chart in the Google preview.
+When every slide is built, [deliver](compose-deliver.md): the final review for a
+composed deck.

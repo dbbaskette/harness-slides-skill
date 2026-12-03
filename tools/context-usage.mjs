@@ -37,7 +37,8 @@ export async function measureContext() {
   const path = (paths, helpers = []) => readingPath(paths, files, samples, helpers);
   const entry = ['SKILL.md'];
   const creative = [...entry, 'references/design.md', 'references/design-walkthrough.md'];
-  const design = [...creative, 'references/authoring.md', 'references/design-records.md'];
+  const design = [...creative, 'references/proposal.md', 'references/authoring.md', 'references/design-records.md'];
+  const deliver = 'references/compose-deliver.md';
   const review = 'references/review.md', google = 'references/google-slides.md';
   const readingPaths = {
     scopedPptx: path([...entry, 'references/editing.md', review]),
@@ -46,14 +47,14 @@ export async function measureContext() {
     newGoogleNative: path([...design, 'references/templates.md', google, 'references/native-critique.md', review]),
     newPptxScene: path([...design, 'references/authoring-pptx.md', review], ['sceneContract']),
     newGoogleScene: path([...design, 'references/authoring-google.md', google, review], ['sceneContract']),
-    composedDeck: path([...creative,'references/draft.md','references/compositions.md','references/gallery.md'],['outlineContract','composeContract']),
+    composedDeck: path([...creative,'references/draft.md','references/compositions.md',deliver,'references/gallery.md'],['outlineContract','composeContract']),
     draftOnly: path([...entry,'references/design-walkthrough.md','references/draft.md'],['outlineContract']),
-    parallelLead: path([...creative,'references/compositions.md','references/parallel-build.md'],['composeContract']),
+    parallelLead: path([...creative,'references/compositions.md','references/parallel-lead.md',deliver],['composeContract']),
     parallelWorker: path(['references/design.md','references/compositions.md','references/gallery.md','references/parallel-build.md'],['composeContract']),
     contentLedPptx: path([...design,'references/content-components.md','references/brand-addons.md','references/quality.md',review],['comparisonContract']),
     contentCritique: path([...entry,'references/quality.md',review]),
     intake: path([...entry, 'references/intake.md']),
-    recreateSource: path([...entry, 'references/intake.md', 'references/compositions.md', review], ['composeContract']),
+    recreateSource: path([...entry, 'references/intake.md', 'references/recreate.md', 'references/compositions.md', deliver, review], ['composeContract']),
     customImages: path([...entry, 'references/images.md'], ['imageDownload']),
   };
   const standalone = Object.fromEntries(Object.entries(readingPaths).map(([name, route]) => [name, path(['bootstrap/SKILL.md', ...route.files.map(x => x.path)], ['guidanceStart', ...route.helpers.map(x => x.name)])]));

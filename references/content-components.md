@@ -4,7 +4,7 @@ Prefer [compositions](compositions.md) for new slides, charts included. Use
 these typed components for a deck already built with them, or for a chart
 linked to Google Sheets.
 
-Approve [the per-slide proposal](design-walkthrough.md) first and keep it in
+Approve [the per-slide proposal](proposal.md) first and keep it in
 [checkpoint records](design-records.md).
 For a new deck, the agent can prepare a typed deck
 plan instead of hand-placing every object. Unbranded decks use neutral defaults;

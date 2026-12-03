@@ -1,8 +1,7 @@
 # Draft the deck before building it
 
 For a new deck or a full rework. Not for
-[recreating a source](compositions.md#recreating-a-source): a diagram the source
-draws would be lost. Settle what the deck says on a draft the user
+[recreating a source](recreate.md): a diagram the source draws would be lost. Settle what the deck says on a draft the user
 can see, then build it. A round of changes to a draft takes about a minute; a
 round of changes to built slides takes minutes a slide.
 
@@ -96,34 +95,12 @@ design session. Hosting a checkpoint never skips one.
 
 Without a brand add-on that supplies directions, reuse an already approved
 direction and artwork, and do not ask for the same unchanged choice again.
-When a treatment, emphasis or color-role choice remains open, use this optional
-comparison:
-
-1. Pick one content slide that will show the look well: one with a relation to
-   draw and a point to mark.
-2. Build that slide two or three ways, each as its own one-slide
-   [composition](compositions.md) with its own `direction`: one safe, one
-   bolder, one unexpected. Keep the title, points and caveat as approved and
-   vary the look: the focal color and the neutral, solid, outline or bar
-   cards, the icon style, how much the one large element dominates, and
-   whether a slide carries its section as a subtitle. Where the harness runs
-   subagents, give each look to a worker.
-3. Preview each, then put the renders on one sheet and show it with a line on
-   what differs. Ask which they want, and wait.
-4. Their pick becomes the outline's `direction` and `house` style. Add what
-   they said to the outline's `approval`.
-
-```sh
-node scripts/harness-slides.mjs compose sheet --image A/slide-01.png --image B/slide-01.png --image C/slide-01.png --output looks.png
-```
-
-Keep the returned preview ID for each look. Google previews preserve prior files;
-a later call validates the ownership/version receipt and returns a fresh ID.
-
-Showing looks is not choosing one. Choose for the user only when they asked
-you to work on your own, and then say which you chose and why. Skip this step
-when the look is already fixed: a house style was supplied, or the deck is
-being rebuilt in a look the user has approved before.
+When a treatment, emphasis or color-role choice remains open, you may
+[compare looks on one slide](look-compare.md). Skip that when the look is
+already fixed: a house style was supplied, or the deck is being rebuilt in a
+look the user has approved before. Showing looks is not choosing one. Choose
+for the user only when they asked you to work on your own, and then say which
+you chose and why.
 
 ## Start the build
 
@@ -147,7 +124,7 @@ The studio and workspace status/history/build/restore commands accept that proje
 
 Then build each section from its brief, following
 [compositions](compositions.md): hand the briefs to workers for a
-[parallel build](parallel-build.md), or take the sections yourself in order.
+[parallel build](parallel-lead.md), or take the sections yourself in order.
 Join them with `compose merge`, then compile, preview and review the deck.
 
 Titles, claims, wording and order are now fixed; how each slide is drawn is
