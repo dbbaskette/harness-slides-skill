@@ -156,9 +156,17 @@ changes: re-run `install.sh` instead.
 Before changing anything it asks (y/N; no terminal: stops; `--force`: goes ahead) when Harness
 Brand was installed by something else, the brands-folder setting names another folder, or a
 shortcut name links elsewhere. It stops when `harness-brand` or a shortcut name is a real folder
-it did not make. `install-state` in the bundle records what it set up; `--uninstall` puts the
-brands-folder setting back (or removes it), and only when the bundle installed Harness Brand
-removes it and every skill link into it.
+it did not make. A brands-folder setting changed since the last install is asked about again.
+
+`install-state` in the bundle records what it set up (carried across upgrades): whether it
+installed Harness Brand, the brands-folder setting it found, and each skill link it made (path
+and target). `harness-brand-originals/` keeps the text of the files it rewrote. `--uninstall`
+puts the brands-folder setting back (or removes it). When the bundle installed Harness Brand it
+removes it, its cache and only the recorded links that still lead where they were made to (a
+link someone made later is left). When Harness Brand was there before, it puts the rewritten
+files back and prints the command to reinstall Harness Brand with its own installer, since its
+rebranding runtime was built with the bundle's Python. Without a readable `install-state` it
+removes only skill links into the bundle folder and says what to check.
 
 The `bin/` wrappers follow links to themselves, so linking e.g. `~/bin/gcloud` to
 `<bundle>/bin/gcloud` works.

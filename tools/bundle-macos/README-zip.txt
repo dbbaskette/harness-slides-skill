@@ -19,11 +19,19 @@ Install
      Slides decks in your Drive. Use --skip-login to do that later.
   4. Start a new Claude Code session and type:  /harness-slides Create a deck from brief.md
 
-Branded examples (in a new Claude Code session)
+Branding (Harness Brand): name the brand in the request. Installed brands:
+  @BRAND_NAMES@
   /harness-slides Create a TrueSource-branded Google Slides deck from notes.md and save it to my Google Drive
-  /harness-slides Create a Broadcom-branded PowerPoint deck from brief.md for a customer briefing
-  /true-source-brand <Google Slides URL>     restyle an existing deck as a TrueSource copy
-  Brand shortcuts: /broadcom-brand, /tanzu-brand, /true-source-brand
+      new branded deck: draft the story, pick a look from rendered samples, then build
+  /true-source-brand <Google Slides or Docs URL>
+      restyle an existing deck or Doc as a new branded copy, keeping the content
+      (/broadcom-brand and /tanzu-brand work the same way)
+  /tanzu-brand Put brief.docx into the solution-brief template
+      a Google Doc or .docx into a brand document template
+      (solution-brief, white-paper-tech, white-paper-tech-photo)
+  /harness-brand Audit deck.pptx against the TrueSource brand
+      check a finished PowerPoint deck against the brand
+  /harness-brand      what Harness Brand can do
 
 What install.sh changes
   - Copies the bundle to ~/Library/Application Support/Harness Slides Bundle

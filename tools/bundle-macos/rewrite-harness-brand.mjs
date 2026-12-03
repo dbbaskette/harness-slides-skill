@@ -4,12 +4,15 @@
 // Line Tools. Changes the installed release behind <Harness Brand>/current only, and stops with an error naming the file
 // when an expected command is missing, so a Harness Brand release that words them differently is caught at install.
 //
-//   node rewrite-harness-brand.mjs --bundle DIR --harness-brand <shared>/current --shortcuts a-brand,b-brand
-import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+// With --backup DIR, each file's text before the change is kept in DIR (and DIR/files.txt lists the release folder and
+// the files), so --uninstall can put a Harness Brand that was installed before the bundle back as it was.
+//
+//   node rewrite-harness-brand.mjs --bundle DIR --harness-brand <shared>/current --shortcuts a-brand,b-brand [--backup DIR]
+import { readFileSync, writeFileSync, realpathSync, existsSync, mkdirSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const { values } = parseArgs({ options: { bundle: { type: 'string' }, 'harness-brand': { type: 'string' }, shortcuts: { type: 'string', default: '' } } });
+const { values } = parseArgs({ options: { bundle: { type: 'string' }, 'harness-brand': { type: 'string' }, shortcuts: { type: 'string', default: '' }, backup: { type: 'string' } } });
 if (!values.bundle || !values['harness-brand']) { console.error('Give --bundle DIR and --harness-brand DIR.'); process.exit(2); }
 const bundle = values.bundle, root = realpathSync(values['harness-brand']);
 const node = `"${bundle}/bin/node"`, python = `"${bundle}/bin/python3"`, gcloud = `"${bundle}/bin/gcloud"`;
@@ -28,7 +31,7 @@ const files = [
   ...shortcuts.map(name => [`brand-skills/${name}/SKILL.md`, [pythonShortcut], true]),
 ];
 
-const problems = [], changed = [];
+const problems = [], changed = [], originals = new Map();
 for (const [name, rules, withNote] of files) {
   const path = join(root, name);
   if (!existsSync(path)) { problems.push(`${name}: missing`); continue; }
@@ -46,10 +49,16 @@ for (const [name, rules, withNote] of files) {
     const at = heading.index + heading[0].length;
     text = `${text.slice(0, at)}\n\n${note}${text.slice(at)}`;
   }
-  if (text !== before) { writeFileSync(path, text); changed.push(name); }
+  if (text !== before) { originals.set(name, before); changed.push({ name, path, text }); }
 }
 if (problems.length) {
   console.error(`Harness Brand's skill files are not as this bundle expects (${root}):\n  ${problems.join('\n  ')}\nThe bundled tools are not named in them; rebuild the bundle for this Harness Brand release.`);
   process.exit(1);
 }
-console.log(`Pointed Harness Brand's commands at the bundled tools in ${changed.length ? changed.join(', ') : 'no file (already done)'}.`);
+// Only once every file is known to match: originals first, then the changes.
+if (values.backup) {
+  for (const [name, text] of originals) { mkdirSync(dirname(join(values.backup, name)), { recursive: true }); writeFileSync(join(values.backup, name), text); }
+  writeFileSync(join(values.backup, 'files.txt'), [root, ...originals.keys()].join('\n') + '\n');
+}
+for (const { path, text } of changed) writeFileSync(path, text);
+console.log(`Pointed Harness Brand's commands at the bundled tools in ${changed.length ? changed.map(c => c.name).join(', ') : 'no file (already done)'}.`);

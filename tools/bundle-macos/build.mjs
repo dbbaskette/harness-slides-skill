@@ -138,7 +138,7 @@ writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.md'), noticeText);
 
 writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files, ...brandBundle.manifest }, null, 2) + '\n');
 copyFileSync(join(here, 'install.sh'), join(stage, 'install.sh')); chmodSync(join(stage, 'install.sh'), 0o755);
-writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@FOLDER@', name).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')));
+writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@FOLDER@', name).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')).replaceAll('@BRAND_NAMES@', brandSource.brands.map(b => b.name).join(', ')));
 
 // Self-checks on the staged payload, with nothing from this machine on PATH.
 log('self-check');
@@ -268,7 +268,9 @@ function findBrandSources() {
     let shortcut = null;
     try { const entry = JSON.parse(readFileSync(join(data, id, 'rebrand', 'entry.json'), 'utf8')); shortcut = entry.skill ?? null; } catch { /* no rebranding shortcut */ }
     if (shortcut !== null && !/^[a-z0-9][a-z0-9-]{0,63}-brand$/.test(shortcut)) fail(`${id}/rebrand/entry.json names an invalid shortcut skill.`);
-    return { id, shortcut };
+    let name = id;
+    try { name = JSON.parse(readFileSync(join(data, id, 'pack', 'brand.json'), 'utf8')).name || id; } catch { /* the id stands in */ }
+    return { id, shortcut, name };
   });
   if (!brands.length) fail(`${data} holds no brand packs (<brand>/pack/brand.json).`);
   if (!existsSync(join(data, 'icon-libraries'))) fail(`${data} has no icon-libraries/.`);
