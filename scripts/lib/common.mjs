@@ -71,7 +71,8 @@ export async function mapLimit(items, limit, fn) {
       catch (error) { failures.push([index, error]); }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(Math.max(1, limit), items.length) }, worker));
+  const workers = Math.max(1, Math.floor(Number(limit)) || 1);
+  await Promise.all(Array.from({ length: Math.min(workers, items.length) }, worker));
   if (failures.length) throw failures.sort((a, b) => a[0] - b[0])[0][1];
   return results;
 }

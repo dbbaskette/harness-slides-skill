@@ -41,3 +41,12 @@ test('python runs a helper beside the library with -B and reports its stderr or 
   await assert.rejects(python('./x.py', [], {}, async () => { throw Object.assign(new Error('spawn python3 ENOENT'), { code: 'ENOENT' }); }), { message: 'Python 3.9+ is required. Run harness-slides doctor.' });
   await assert.rejects(python('./x.py', [], {}, async () => { throw Object.assign(new Error('Command failed'), { code: 1, stderr: '  Not a PPTX\n' }); }), { message: 'Not a PPTX' });
 });
+
+test('mapLimit treats a missing, fractional or non-positive limit as at least one worker', async () => {
+  for (const limit of [NaN, undefined, 'x', 0, -3, 0.5, 2.7, Infinity]) {
+    let running = 0, peak = 0;
+    const results = await mapLimit([1, 2, 3], limit, async n => { running++; peak = Math.max(peak, running); await tick(1); running--; return n * 2; });
+    assert.deepEqual(results, [2, 4, 6], String(limit));
+    assert.ok(peak >= 1 && peak <= (limit === 2.7 ? 2 : 3), String(limit));
+  }
+});

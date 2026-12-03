@@ -20,14 +20,17 @@ export async function printAccessToken(run = exec) {
 
 // A token provider that asks fetchToken once and gives the same token for lifetimeMs, in this process's memory only.
 // Calls made while the token is being fetched share that fetch; a failed fetch is not kept. Called with {refresh:true}
-// it fetches again. It is marked refreshable, so request() can ask it again once when Google answers 401.
+// it fetches again, unless a fetch is already under way, or (given stale, the token that was refused) the token held is
+// already a newer one: many requests refused together cause one refetch. It is marked refreshable, so request() can ask
+// it again once when Google answers 401.
 export function cachedToken(fetchToken, { lifetimeMs = 45 * 60_000, now = Date.now } = {}) {
   let held = null;
-  const provider = async ({ refresh = false } = {}) => {
-    if (refresh || !held || now() - held.at >= lifetimeMs) {
-      const pending = fetchToken();
-      held = { token: pending, at: now() };
-      pending.catch(() => { if (held?.token === pending) held = null; });
+  const provider = async ({ refresh = false, stale } = {}) => {
+    const renewed = held && (held.pending || stale !== undefined && held.value !== stale);
+    if (refresh ? !renewed : !held || now() - held.at >= lifetimeMs) {
+      const pending = fetchToken(), entry = { token: pending, at: now(), pending: true };
+      held = entry;
+      pending.then(value => { entry.pending = false; entry.value = value; }, () => { entry.pending = false; if (held === entry) held = null; });
     }
     return held.token;
   };
@@ -35,15 +38,18 @@ export function cachedToken(fetchToken, { lifetimeMs = 45 * 60_000, now = Date.n
   return provider;
 }
 
-// gcloud's access token, asked once per process and again after 45 minutes or when Google refuses it.
+// gcloud's access token, asked once per process and again after 45 minutes or when Google refuses it. A process that
+// outlives gcloud auth login or an account switch keeps the old token until then; a CLI run is one-shot, and a 401
+// from a token that was signed out forces the refresh.
 export const gcloudToken = cachedToken(() => printAccessToken());
 
 const replayable = body => body === undefined || body === null || typeof body === 'string' || body instanceof Uint8Array;
 export async function request(url, options, { tokenProvider = gcloudToken, fetcher = fetch } = {}) {
   const endpoint = new URL(url);
   if (endpoint.protocol !== 'https:' || !['www.googleapis.com','slides.googleapis.com'].includes(endpoint.hostname)) throw new Error('OAuth requests must target a known Google API host');
+  let sentWith;
   const send = async refresh => {
-    const token = await tokenProvider(...(refresh ? [{ refresh }] : []));
+    const token = sentWith = await tokenProvider(...(refresh ? [{ refresh, stale: sentWith }] : []));
     if (!token) throw new Error('No gcloud access token is available. Run gcloud auth login --enable-gdrive-access --force.');
     return fetcher(url, {
       ...options,

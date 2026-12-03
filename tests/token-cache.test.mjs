@@ -45,3 +45,19 @@ test('a 401 is not retried for a fixed token provider or a body that cannot be s
   await assert.rejects(request('https://www.googleapis.com/drive/v3/files', { method: 'POST', body: stream }, { tokenProvider: cachedToken(async () => 'token'), fetcher }), /HTTP 401/);
   assert.equal(sends, 2);
 });
+
+test('requests refused together refetch the token once, and each request is retried only once', async () => {
+  let fetches = 0;
+  const tokenProvider = cachedToken(async () => { fetches++; await tick(5); return `token-${fetches}`; });
+  const sent = [];
+  const fetcher = async (url, options) => { sent.push(options.headers.Authorization); await tick(1); return reply(options.headers.Authorization === 'Bearer token-1' ? 401 : 200); };
+  const responses = await Promise.all(Array.from({ length: 5 }, () => request('https://www.googleapis.com/drive/v3/about', {}, { tokenProvider, fetcher })));
+  assert.deepEqual(responses.map(r => r.status), [200, 200, 200, 200, 200]);
+  assert.equal(fetches, 2);
+  assert.deepEqual(sent.sort(), [...Array(5).fill('Bearer token-1'), ...Array(5).fill('Bearer token-2')]);
+  // A refusal of the token now held, after that refetch finished, refetches again, still once per request.
+  sent.length = 0;
+  await assert.rejects(request('https://www.googleapis.com/drive/v3/about', {}, { tokenProvider, fetcher: async (url, options) => { sent.push(options.headers.Authorization); return reply(401); } }), /HTTP 401/);
+  assert.deepEqual(sent, ['Bearer token-2', 'Bearer token-3']);
+  assert.equal(fetches, 3);
+});
