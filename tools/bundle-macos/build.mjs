@@ -137,7 +137,7 @@ writeFileSync(join(payload, 'THIRD_PARTY_NOTICES.md'), noticeText);
 writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.md'), noticeText);
 
 writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files, ...brandBundle.manifest }, null, 2) + '\n');
-copyFileSync(join(here, 'install.sh'), join(stage, 'install.sh')); chmodSync(join(stage, 'install.sh'), 0o755);
+for (const script of ['install.sh', 'uninstall.sh']) { copyFileSync(join(here, script), join(stage, script)); chmodSync(join(stage, script), 0o755); }
 writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@FOLDER@', name).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')).replaceAll('@BRAND_NAMES@', brandSource.brands.map(b => b.name).join(', ')));
 
 // Self-checks on the staged payload, with nothing from this machine on PATH.

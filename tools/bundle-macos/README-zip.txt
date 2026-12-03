@@ -50,6 +50,8 @@ PowerPoint decks on this Mac without Google. Without it, previews render through
 Drive once you are signed in.
 Brand restyling also uses it for its visual page review; Google renders work without it.
 
-Upgrade: run install.sh from a newer bundle.   Remove: ./install.sh --uninstall
-(add --restore-previous to put back a harness-slides skill folder the install had moved aside)
+Upgrade: run install.sh from a newer bundle.
+Remove: ./uninstall.sh (in this folder). It removes what install.sh set up and puts back what it
+replaced: earlier skill links, a Harness Brand you had installed, its brands-folder setting. Add
+--restore-previous to also put back a harness-slides skill folder the install had moved aside.
 Third-party licenses: THIRD_PARTY_NOTICES.md

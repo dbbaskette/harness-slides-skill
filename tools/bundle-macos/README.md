@@ -87,7 +87,7 @@ commit records the same manifest; the zip itself is not byte-reproducible.
 
 ```text
 harness-slides-macos-arm64-<version>/
-  install.sh  README.txt  THIRD_PARTY_NOTICES.md
+  install.sh  uninstall.sh  README.txt  THIRD_PARTY_NOTICES.md
   payload/    -> copied to ~/Library/Application Support/Harness Slides Bundle/
     bin/      wrappers: put bin/ first on PATH, set CLOUDSDK_PYTHON, FONTCONFIG_FILE and HARNESS_SLIDES_ROOT, exec the tool
     runtime/  the skill (Claude Code links ~/.claude/skills/harness-slides here)
@@ -97,7 +97,7 @@ harness-slides-macos-arm64-<version>/
     brands/   the brand packs (Harness Brand's brands folder)
     wheels/   Python wheels for Harness Brand's rebranding runtime
     installer/rewrite-harness-brand.mjs  brand-shortcuts.txt
-    licenses/ bundle.json  THIRD_PARTY_NOTICES.md  install-state (written by install.sh)
+    licenses/ bundle.json  THIRD_PARTY_NOTICES.md
 ```
 
 The runtime is unchanged: it finds `python3`, `pdftoppm`, `pdfinfo` and `gcloud` by name,
@@ -115,8 +115,8 @@ when `soffice` is not on PATH). Google renders work without it after sign-in.
 ./install.sh               # install or upgrade in place, then Google sign-in
 ./install.sh --skip-login  # no Google sign-in
 ./install.sh --force       # replace another ~/.claude/skills/harness-slides without asking
-./install.sh --uninstall   # remove the bundle folder; the skill link only if it points to the bundle
-./install.sh --uninstall --restore-previous  # also put back a folder an earlier --force moved aside
+./uninstall.sh             # = ./install.sh --uninstall: remove what the install set up, put back what it replaced
+./uninstall.sh --restore-previous  # also put back a folder an earlier --force moved aside
 ```
 
 It refuses anything but macOS on Apple Silicon, copies with `ditto`, removes the
@@ -158,15 +158,35 @@ Brand was installed by something else, the brands-folder setting names another f
 shortcut name links elsewhere. It stops when `harness-brand` or a shortcut name is a real folder
 it did not make. A brands-folder setting changed since the last install is asked about again.
 
-`install-state` in the bundle records what it set up (carried across upgrades): whether it
-installed Harness Brand, the brands-folder setting it found, and each skill link it made (path
-and target). `harness-brand-originals/` keeps the text of the files it rewrote. `--uninstall`
-puts the brands-folder setting back (or removes it). When the bundle installed Harness Brand it
-removes it, its cache and only the recorded links that still lead where they were made to (a
-link someone made later is left). When Harness Brand was there before, it puts the rewritten
-files back and prints the command to reinstall Harness Brand with its own installer, since its
-rebranding runtime was built with the bundle's Python. Without a readable `install-state` it
-removes only skill links into the bundle folder and says what to check.
+### What uninstall puts back
+
+The install keeps a record outside the bundle folder
+(`~/Library/Application Support/.Harness Slides Bundle.record/`), so `./uninstall.sh` (shipped next
+to `install.sh` in the zip; it runs `install.sh --uninstall` and passes options on) also works after
+the bundle folder is gone. The record holds: where `~/.claude/skills/harness-slides` led before
+(when it was a link to another install); every skill link the Harness Brand install made or
+re-pointed in `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, with its earlier target;
+the brands-folder setting found; whether the bundle installed Harness Brand, or a copy of the
+Harness Brand release that was there before (taken once, before its installer runs); and the folders
+the install created. A reinstall keeps what the first install recorded.
+
+`./uninstall.sh` puts each link back to its earlier target (or removes one the bundle made), but only
+while it still leads where the bundle set it, and says so otherwise; it warns when an earlier target
+no longer exists. It puts back the earlier Harness Brand release and `current` link (or removes
+Harness Brand when the bundle installed it), the brands-folder setting, a Google Cloud CLI settings
+folder the install created if nobody signed in with it, and empty folders it created; a real
+`harness-slides` folder moved aside comes back with `--restore-previous`. It ends with a summary of
+what it removed and what it put back. Without a readable record it removes only skill links into the
+bundle folder and says what to check.
+
+### Testing on a Mac that already has the developer installs
+
+On a Mac with the repository installs of Harness Slides and Harness Brand (skill links to
+`~/Library/Application Support/Harness Slides/current` and `…/Harness Brand/current`, and a
+`~/.config/harness-brand/data` setting), `./install.sh` asks before replacing them (or use `--force`),
+and `./uninstall.sh` afterwards puts the previous links, the previous Harness Brand release with its
+files, and the brands-folder setting back. For a true first-install test, use a second macOS user
+account, which has none of them.
 
 The `bin/` wrappers follow links to themselves, so linking e.g. `~/bin/gcloud` to
 `<bundle>/bin/gcloud` works.
@@ -183,5 +203,5 @@ env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$b/bin/harness-slide
 cd "$tmp/home/Library/Application Support/Harness Brand/current"
 env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$b/bin/node" scripts/harness-brand.mjs doctor
 cd "$tmp"/harness-slides-macos-arm64-*/
-env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin bash install.sh --uninstall
+env -i HOME="$tmp/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin ./uninstall.sh
 ```
