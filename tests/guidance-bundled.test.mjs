@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, symlink, realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+import { start, resume } from '../scripts/sync-guidance.mjs';
+const exec = promisify(execFile), pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url))), skill = pkg.name === 'harness-slides' ? 'harness-slides' : 'harness-research';
+const revision = 'a'.repeat(40), helper = fileURLToPath(new URL('../scripts/sync-guidance.mjs', import.meta.url));
+// A runtime, a content project and a bundled guidance folder, with no Git repository anywhere.
+async function fixture(t) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'harness-bundled-guidance-'))); t.after(() => rm(dir, { recursive: true, force: true }));
+  const bundled = join(dir, 'guidance-bundle'), runtime = join(dir, 'runtime'), project = join(dir, 'content');
+  for (const path of [join(bundled, 'references'), join(bundled, 'guidance'), join(bundled, 'scripts'), join(runtime, 'scripts'), project]) await mkdir(path, { recursive: true });
+  await writeFile(join(runtime, 'package.json'), JSON.stringify({ name: pkg.name, version: '0.2.0' }));
+  await writeFile(join(runtime, 'package-lock.json'), '{}'); await writeFile(join(runtime, 'scripts/helper.mjs'), '');
+  await writeFile(join(bundled, 'SKILL.md'), `---\nname: ${skill}\n---\nBundled guidance\n`);
+  await writeFile(join(bundled, 'references/design.md'), 'Bundled reference');
+  await writeFile(join(bundled, 'scripts/helper.mjs'), "throw new Error('not guidance');");
+  await writeFile(join(bundled, 'guidance/manifest.json'), JSON.stringify({ schema: 1, skill, entry: 'SKILL.md', minimumRuntime: '0.2.0' }));
+  await writeFile(join(bundled, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision }));
+  return { dir, bundled, runtime, project };
+}
+const run = (f, fromDir = f.bundled) => start({ project: f.project, runtime: f.runtime, fromDir });
+test('bundled guidance starts offline with the bundle revision, and its task resumes and opens cached', async t => {
+  const f = await fixture(t), first = await run(f);
+  assert.equal(first.freshness, 'bundled'); assert.equal(first.revision, revision); assert.equal(first.runtime, f.runtime); assert.equal(first.runtimeVersion, '0.2.0');
+  assert.match(await readFile(first.guidance, 'utf8'), /Bundled guidance/);
+  const snapshot = join(first.guidance, '..');
+  // Only the allowlisted instructions are copied: no scripts, no source record, no Git repository.
+  assert.deepEqual((await readdir(snapshot)).sort(), ['SKILL.md', 'pin.json', 'references']);
+  assert.deepEqual((await readdir(join(f.project, '.' + skill, 'guidance'))).sort(), ['tasks']);
+  const pin = JSON.parse(await readFile(join(snapshot, 'pin.json'), 'utf8'));
+  assert.equal(pin.origin, 'bundled'); assert.equal(pin.revision, revision); assert.equal(pin.minimumRuntime, '0.2.0'); assert.deepEqual(Object.keys(pin.files).sort(), ['SKILL.md', 'references/design.md']);
+  // The bundle can change or go away; the task keeps its own snapshot.
+  await rm(f.bundled, { recursive: true });
+  const continued = await resume({ project: f.project, runtime: f.runtime, task: first.task });
+  assert.equal(continued.freshness, 'pinned'); assert.equal(continued.revision, revision); assert.match(await readFile(continued.guidance, 'utf8'), /Bundled guidance/);
+  assert.equal((await resume({ project: f.project, runtime: f.runtime, task: first.task, cached: true })).freshness, 'cached-by-choice');
+});
+test('bundled guidance is refused when it needs a newer runtime, has a bad record or holds a link', async t => {
+  const f = await fixture(t);
+  await writeFile(join(f.bundled, 'guidance/manifest.json'), JSON.stringify({ schema: 1, skill, entry: 'SKILL.md', minimumRuntime: '9.0.0' }));
+  await assert.rejects(run(f), /requires 9\.0\.0 or newer; installed 0\.2\.0/);
+  await writeFile(join(f.bundled, 'guidance/manifest.json'), JSON.stringify({ schema: 1, skill, entry: 'SKILL.md', minimumRuntime: '0.2.0' }));
+  await writeFile(join(f.bundled, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: 'main' }));
+  await assert.rejects(run(f), /Invalid bundled guidance source record/);
+  await writeFile(join(f.bundled, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision }));
+  await symlink(join(f.dir, 'runtime/package.json'), join(f.bundled, 'references/linked.md'));
+  await assert.rejects(run(f), /regular files only/);
+  await rm(join(f.bundled, 'references/linked.md'));
+  await rm(join(f.bundled, 'SKILL.md'));
+  await assert.rejects(run(f), /missing or too large/);
+  // No refusal leaves a task or the refresh lock behind.
+  assert.deepEqual(await readdir(join(f.project, '.' + skill, 'guidance')), []);
+  await assert.rejects(start({ project: f.project, runtime: f.runtime, fromDir: f.bundled, revision }), /no revision or source/);
+});
+test('the command line takes --from-dir for start only and runs without git on PATH', async t => {
+  const f = await fixture(t);
+  const env = { HOME: f.dir, PATH: join(f.dir, 'no-tools') };
+  // The command line runs on this checkout as its runtime; the bundled folder alone supplies the guidance.
+  const { stdout } = await exec(process.execPath, [helper, 'start', '--project', f.project, '--from-dir', f.bundled], { env });
+  const result = JSON.parse(stdout);
+  assert.equal(result.freshness, 'bundled'); assert.equal(result.revision, revision);
+  await assert.rejects(exec(process.execPath, [helper, 'resume', '--project', f.project, '--task', result.task, '--from-dir', f.bundled], { env }), /Invalid guidance action options/);
+  const resumed = JSON.parse((await exec(process.execPath, [helper, 'resume', '--project', f.project, '--task', result.task], { env })).stdout);
+  assert.equal(resumed.revision, revision);
+});
