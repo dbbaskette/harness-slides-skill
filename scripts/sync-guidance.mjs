@@ -158,16 +158,19 @@ async function localGuidance(dir, config) {
 }
 // An offline installation (the macOS bundle) carries its guidance inside the runtime, in bundled-guidance/ with its
 // guidance-source.json. A start that names no folder, source or revision then uses it, so callers that only pass a
-// project (Harness Brand's guidance command) work offline too. A repository runtime has no such folder.
-async function shippedGuidance(runtime) {
+// project (Harness Brand's guidance command) work offline too. A repository runtime has no such folder; a folder whose
+// record is not a schema 1 record for this skill is not taken as one, and start fetches as usual.
+async function shippedGuidance(runtime, config) {
   const dir = join(runtime, 'bundled-guidance');
-  try { await lstat(join(dir, 'guidance-source.json')); return dir; }
-  catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined; throw error; }
+  try {
+    const record = JSON.parse(await file(join(dir, 'guidance-source.json')));
+    return record?.schema === 1 && record.skill === config.skill ? dir : undefined;
+  } catch { return undefined; }
 }
 export async function start({ project, runtime = root, source, revision, fromDir } = {}) {
   const config = await settings(runtime), cache = await cacheFor(project, config, true);
   if (fromDir !== undefined && (revision !== undefined || source !== undefined)) throw new Error('Bundled guidance takes no revision or source.');
-  if (fromDir === undefined && source === undefined && revision === undefined) fromDir = await shippedGuidance(config.runtime);
+  if (fromDir === undefined && source === undefined && revision === undefined) fromDir = await shippedGuidance(config.runtime, config);
   const lock = await open(join(cache, '.sync-lock'), 'wx', 0o600).catch(error => { if (error.code === 'EEXIST') throw new Error('Another guidance refresh is running; retry after it finishes.'); throw error; });
   let stage;
   try {

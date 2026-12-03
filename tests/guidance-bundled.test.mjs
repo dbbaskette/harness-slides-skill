@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { install } from '../scripts/install.mjs';
 import { start, resume } from '../scripts/sync-guidance.mjs';
 const exec = promisify(execFile), pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url))), skill = pkg.name === 'harness-slides' ? 'harness-slides' : 'harness-research';
 const revision = 'a'.repeat(40), helper = fileURLToPath(new URL('../scripts/sync-guidance.mjs', import.meta.url));
@@ -92,9 +93,34 @@ test('a runtime that carries bundled-guidance/ starts from it when no folder, so
   const other = 'b'.repeat(40);
   await writeFile(join(f.bundled, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: other }));
   assert.equal((await run(f)).revision, other);
-  // A broken shipped folder is refused, not skipped for the network.
+  // A record for this skill with a bad revision is still the bundle's: it is refused, not skipped for the network.
   await writeFile(join(shipped, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: 'main' }));
   await assert.rejects(start({ project: f.project, runtime: f.runtime }), /Invalid bundled guidance source record/);
+});
+test('a bundled-guidance/ folder whose record is not a schema 1 record for this skill is not used', async t => {
+  const f = await fixture(t), shipped = join(f.runtime, 'bundled-guidance');
+  await cp(f.bundled, shipped, { recursive: true });
+  // Started in a process with no Git on PATH: falling through to the usual start shows as a failed fetch.
+  const attempt = () => exec(process.execPath, ['--input-type=module', '-e', `import { start } from ${JSON.stringify(pathToFileURL(helper).href)}; await start({ project: ${JSON.stringify(f.project)}, runtime: ${JSON.stringify(f.runtime)} });`], { env: { HOME: f.dir, PATH: join(f.dir, 'no-tools') } });
+  for (const record of [{ schema: 2, skill, revision }, { schema: 1, skill: 'another-skill', revision }, 'not json']) {
+    await writeFile(join(shipped, 'guidance-source.json'), typeof record === 'string' ? record : JSON.stringify(record));
+    await assert.rejects(attempt(), /Guidance fetch failed/);
+  }
+  await writeFile(join(shipped, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision }));
+  await exec(process.execPath, ['--input-type=module', '-e', `import { start } from ${JSON.stringify(pathToFileURL(helper).href)}; const r = await start({ project: ${JSON.stringify(f.project)}, runtime: ${JSON.stringify(f.runtime)} }); if (r.freshness !== 'bundled') process.exit(3);`], { env: { HOME: f.dir, PATH: join(f.dir, 'no-tools') } });
+});
+test('the repository installer never installs a bundled-guidance/ folder', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'harness-install-no-bundled-'))); t.after(() => rm(dir, { recursive: true, force: true }));
+  const repo = fileURLToPath(new URL('..', import.meta.url)), source = join(dir, 'source');
+  for (const name of ['SKILL.md', 'LICENSE', 'NOTICE.md', 'package.json', 'package-lock.json', 'bootstrap', 'guidance', 'references', 'scripts', 'examples']) await cp(join(repo, name), join(source, name), { recursive: true });
+  // Even a source that carries one (as the macOS bundle's runtime does) installs without it.
+  await mkdir(join(source, 'bundled-guidance'));
+  await writeFile(join(source, 'bundled-guidance', 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision }));
+  const shared = join(dir, 'shared'), home = join(dir, 'home');
+  await install({ source, shared, home, targets: [join(home, '.claude/skills', skill)], dependencies: false });
+  const installed = await realpath(join(shared, 'current'));
+  await assert.rejects(stat(join(installed, 'bundled-guidance')), { code: 'ENOENT' });
+  assert.ok((await stat(join(installed, 'scripts', 'sync-guidance.mjs'))).isFile());
 });
 test('a runtime without bundled-guidance/ keeps fetching public main', async t => {
   const f = await fixture(t);
