@@ -1,5 +1,8 @@
-import { readFile, writeFile, rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { readFile, writeFile, rm, mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { exec, python, mapLimit } from './common.mjs';
 import { validateScene, themeFor, color, shapeKinds, textRuns } from './scene.mjs';
 import { pptxTool } from './presentation-tools.mjs';
 
@@ -47,7 +50,7 @@ export async function renderPptxScene(scene,output,{base=process.cwd(),brand}={}
     const native=brand.design.nativeTemplate,layout=Number(native?.layoutPart?.match(/slideLayout(\d+)\.xml$/)?.[1]);
     if(!native?.path||!layout)throw new Error('Brand rendering requires the measured native template and layout');
     if(Math.abs(brand.design.slides.canvas.width-scene.canvas.width)>1||Math.abs(brand.design.slides.canvas.height-scene.canvas.height)>1)throw new Error('Scene and brand canvas differ');
-    const {mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),dir=await mkdtemp(join(tmpdir(),'brand-native-content-'));
+    const dir=await mkdtemp(join(tmpdir(),'brand-native-content-'));
     try{const content=join(dir,'content.pptx');await writeFile(content,bytes,{flag:'wx',mode:0o600});await composePptx({root:native.path,sources:[{name:'content',file:content}],slides:scene.slides.map((_,i)=>({source:'content',number:i+1,layout})),output});}finally{await rm(dir,{recursive:true,force:true});}
     }
   }else await writeFile(output,bytes,{flag:'wx',mode:0o600});
@@ -57,12 +60,10 @@ export async function renderPptxScene(scene,output,{base=process.cwd(),brand}={}
 }
 
 async function oneParagraphProperties(bytes) {
-  const {mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),{fileURLToPath}=await import('node:url'),{execFile}=await import('node:child_process'),{promisify}=await import('node:util');
   const dir=await mkdtemp(join(tmpdir(),'harness-paragraphs-'));
   try{
     const from=join(dir,'runs.pptx'),to=join(dir,'fixed.pptx');await writeFile(from,bytes,{flag:'wx',mode:0o600});
-    try{await promisify(execFile)('python3',['-B',fileURLToPath(new URL('./pptx-paragraphs.py',import.meta.url)),from,to],{timeout:60000,maxBuffer:4*1024*1024});}
-    catch(error){throw new Error(error.code==='ENOENT'?'Python 3.9+ is required. Run harness-slides doctor.':error.stderr?.trim()||error.message);}
+    await python('./pptx-paragraphs.py',[from,to],{timeout:60000,maxBuffer:4*1024*1024});
     return await readFile(to);
   }finally{await rm(dir,{recursive:true,force:true});}
 }
@@ -73,14 +74,19 @@ export async function composePptx({root,sources,slides,output}) {
   if([root,...sources.map(s=>s.file)].some(f=>resolve(f)===resolve(output)))throw new Error('Output must differ from every source');
   // Normalize XML BOMs in private copies for the strict parser. Native artwork
   // bytes stay unchanged; original templates are never rewritten.
-  const {mkdtemp,rm}=await import('node:fs/promises'),{tmpdir}=await import('node:os'),{join}=await import('node:path'),{fileURLToPath}=await import('node:url'),{execFile}=await import('node:child_process'),{promisify}=await import('node:util');
-  const dir=await mkdtemp(join(tmpdir(),'harness-compose-')),exec=promisify(execFile),normalizations=[];
-  async function copy(file,name){const target=join(dir,name+'.pptx');const {stdout}=await exec('python3',['-B',fileURLToPath(new URL('./pptx-normalize.py',import.meta.url)),resolve(file),target],{timeout:60000,maxBuffer:4*1024*1024});normalizations.push({source:file,...JSON.parse(stdout)});return target;}
+  const dir=await mkdtemp(join(tmpdir(),'harness-compose-'));let normalizations;
+  async function copy(file,name){const target=join(dir,name+'.pptx');const {stdout}=await exec('python3',['-B',fileURLToPath(new URL('./pptx-normalize.py',import.meta.url)),resolve(file),target],{timeout:60000,maxBuffer:4*1024*1024});return {target,normalization:{source:file,...JSON.parse(stdout)}};}
   try{
     const module=await import('pptx-automizer'),Automizer=module.Automizer??module.default?.default??module.default;
     const a=new Automizer({removeExistingSlides:true,autoImportSlideMasters:true,cleanup:false});
-    a.loadRoot(await copy(root,'root'));
-    const names=new Set();for(const [i,s] of sources.entries()){if(!/^[\w-]+$/.test(s.name)||names.has(s.name))throw new Error('Unique source names required');names.add(s.name);a.load(await copy(s.file,'source-'+i),s.name);}
+    // The copies are independent, so they run a few at a time. Sources up to the first misnamed one are copied, and a
+    // failed copy is reported before a later name, as when they ran one after another.
+    const names=new Set(),valid=sources.findIndex(s=>{if(!/^[\w-]+$/.test(s.name)||names.has(s.name))return true;names.add(s.name);return false;});
+    const copies=await mapLimit([[root,'root'],...sources.slice(0,valid<0?sources.length:valid).map((s,i)=>[s.file,'source-'+i])],4,([file,name])=>copy(file,name));
+    if(valid>=0)throw new Error('Unique source names required');
+    normalizations=copies.map(c=>c.normalization);
+    a.loadRoot(copies[0].target);
+    for(const [i,s] of sources.entries())a.load(copies[i+1].target,s.name);
     for(const s of slides){if(!names.has(s.source)||!Number.isInteger(s.number)||s.number<1)throw new Error('Select source and one-based slide number');if(s.layout!==undefined&&(!Number.isInteger(s.layout)||s.layout<1))throw new Error('Native layout must be a positive index');a.addSlide(s.source,s.number,slide=>{if(s.layout)slide.useSlideLayout(s.layout);});}
     a.outputDir=dir+'/';await a.write('composed.pptx');await exec('python3',['-B',fileURLToPath(new URL('./pptx-restore-template.py',import.meta.url)),resolve(root),join(dir,'composed.pptx'),join(dir,'retained.pptx')],{timeout:60000});const inventory=await pptxTool('inspect',[join(dir,'retained.pptx')]);for(const [index,s] of slides.entries())if(s.layout&&inventory.slides[index]?.layoutPart!==`ppt/slideLayouts/slideLayout${s.layout}.xml`)throw new Error('Native layout selection was not retained');await writeFile(output,await readFile(join(dir,'retained.pptx')),{flag:'wx',mode:0o600});
   }finally{await rm(dir,{recursive:true,force:true});}

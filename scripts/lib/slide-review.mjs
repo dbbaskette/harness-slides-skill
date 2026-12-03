@@ -1,23 +1,20 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, lstat, mkdir, mkdtemp, open, rename, rm, readdir } from 'node:fs/promises';
 import { join, resolve, dirname, basename } from 'node:path';
-import { tmpdir } from 'node:os';
-import { homedir } from 'node:os';
+import { tmpdir, homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { getApprovedDesign, requireSceneDesign } from './design-session.mjs';
 import {auditNativeReview,assessNativeCritique,auditCompositionReview,categorizeReview} from './native-quality.mjs';
 import {refuse,refuseAll} from './refusals.mjs';
 import {verifyBuiltAssets} from './assets.mjs';
-import {digest,canonicalDigest,recordedPath,recordedLocation} from './common.mjs';
+import {hash,escape,digest,canonicalDigest,recordedPath,recordedLocation,exec,probe,mapLimit} from './common.mjs';
 import { pptxTool } from './presentation-tools.mjs';
 import { importDeck, updateDeck, exportPdf, previewPrefix } from '../google-drive-deck.mjs';
 import { poolPreview, assertReceiptCurrent, poolRemoteCurrent } from './preview-pool.mjs';
-const exec = promisify(execFile);
-const hash = data => createHash('sha256').update(data).digest('hex');
 const pngMagic = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// Pages are cut from one PDF by separate pdftoppm processes, a few at a time; each writes its own page-N.png.
+const pageWorkers = 4;
+const rasterize = (run, pdftoppm, pdf, output, selected) => mapLimit(selected, pageWorkers, number => run(pdftoppm, ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '1600', '-png', pdf, join(output, `page-${number}`)], { timeout: 60000, maxBuffer: 1024 * 1024 }));
 async function regularFile(file) {
   const s = await lstat(file);
   if (!s.isFile() || s.isSymbolicLink()) throw new Error(`Expected regular file: ${file}`);
@@ -113,9 +110,7 @@ export async function renderPptx({ file, output, selected, run = exec, soffice =
     const { stdout } = await run(pdfinfo, [pdf], { timeout: 10000 });
     const count = Number(/^Pages:\s+(\d+)/m.exec(stdout)?.[1]);
     if (!Number.isSafeInteger(count) || count < 1) throw new Error('Renderer did not report a page count');
-    for (const number of selected) {
-      await run(pdftoppm, ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '1600', '-png', pdf, join(output, `page-${number}`)], { timeout: 60000, maxBuffer: 1024 * 1024 });
-    }
+    await rasterize(run, pdftoppm, pdf, output, selected);
     return { count, image: number => join(output, `page-${number}.png`) };
   } finally { await rm(profile, { recursive: true, force: true }); }
 }
@@ -140,7 +135,7 @@ export async function renderGoogle({ file, output, selected, title, fileId, newP
     const { stdout } = await run(pdfinfo, [pdf], { timeout: 30000, maxBuffer: 1024 * 1024 });
     const count = Number(/^Pages:\s+(\d+)/m.exec(stdout)?.[1]);
     if (!Number.isSafeInteger(count) || count < 1) throw new Error('Renderer did not report a page count');
-    for (const number of selected) await run(pdftoppm, ['-f', String(number), '-l', String(number), '-singlefile', '-scale-to', '1600', '-png', pdf, join(output, `page-${number}`)], { timeout: 60000, maxBuffer: 1024 * 1024 });
+    await rasterize(run, pdftoppm, pdf, output, selected);
     return { count, image: number => join(output, `page-${number}.png`), remote: { provider: 'google', fileId: remote.id, url: remote.url, ...(remote.pool ? { pool: remote.pool } : {}) } };
   } catch (error) { throw stranded(error, remote); }
 }
@@ -159,7 +154,7 @@ export async function renderSignature(options) {
   const office=[options.soffice || process.env.HARNESS_SOFFICE || 'soffice', ['--version'], 'libreoffice'];
   for (const [name, args, provider] of google ? poppler : options.popplerFirst?[...poppler,office]:[office,...poppler]) {
     // A missing renderer is named before anything is rendered or uploaded, so the caller can install it and retry.
-    const result = await run(name, args, { timeout: 10000 }).catch(error => {
+    const result = await probe(run, name, args, { timeout: 10000 }).catch(error => {
       if (error.code !== 'ENOENT') throw error;
       throw google ? refuse(`${name} is not installed. A Google render still needs Poppler (pdftoppm, pdfinfo) to turn its PDF into pictures`, { code: 'renderer-unavailable', provider, next: 'Install Poppler (brew install poppler), then prepare the review again' })
         : refuse(`${name} is not installed. Review renders PPTX with LibreOffice (soffice) and Poppler (pdftoppm, pdfinfo)`, { code: 'renderer-unavailable', provider, next: provider === 'libreoffice' ? 'Install LibreOffice, or render through Google Drive with --renderer google' : 'Install Poppler (brew install poppler), then prepare the review again' });
@@ -309,9 +304,7 @@ export async function prepareReview({ file, previews, compiled, output, designPr
           finalReview: reuse && previous.revision === revision ? old.finalReview ?? null : null });
       }
       const imagePath = file && changed.length ? await images(changed) : null;
-      for (const page of resultPages.filter(s => !s.reused)) {
-        Object.assign(page, await saveImage(dir, page.number, file ? await bytes(imagePath(page.number)) : pages[page.number - 1].data));
-      }
+      await mapLimit(resultPages.filter(s => !s.reused), 8, async page => Object.assign(page, await saveImage(dir, page.number, file ? await bytes(imagePath(page.number)) : pages[page.number - 1].data)));
       const record={schemaVersion:1,tool:'harness-slides-review',source,revision,renderer:label,rendererKey,slides:resultPages};
       // The Drive file a Google render used, kept while the pictures it drew are, so a later render can reuse it.
       let drawn=remote;
@@ -397,7 +390,7 @@ export async function verifyReview(output,record){
   if(!record)record=await readRecord(output);
   if(!record)throw refuse(`Prepare native review first: ${output} holds no review`,{code:'input-invalid',next:'Prepare the review first (review --compiled COMPILED --output DIR --design-project DIR, or --file or --previews), then inspect, mark and assess it'});
   if(record.source.type==='pptx'&&hash(await bytes(at(record.source.file)))!==record.source.sha256)throw stale('Deck changed after rendering; prepare review again');
-  for(const slide of record.slides)if(!/^slide-\d+-[a-f0-9]+\.png$/.test(slide.image)||hash(await bytes(join(output,slide.image)))!==slide.imageSha256)throw stale('Preview changed; prepare review again');
+  await mapLimit(record.slides,8,async slide=>{if(!/^slide-\d+-[a-f0-9]+\.png$/.test(slide.image)||hash(await bytes(join(output,slide.image)))!==slide.imageSha256)throw stale('Preview changed; prepare review again');});
   if(record.creativeReviewRequired){
     try{await getApprovedDesign(at(record.designProject),{revision:record.designRevision});}catch(error){if(/Approved design revision changed/.test(error.message))throw stale('Approved design revision changed after this review was prepared; build the current design and prepare review again');throw error;}
     if(record.compiled){
