@@ -121,6 +121,13 @@ See [development setup and checks](docs/development.md),
 [verification and known limits](docs/verification.md), and
 [instruction context measurements](docs/context-usage.md).
 
+## macOS zip (maintainers)
+
+For colleagues on Apple Silicon Macs without Git or Homebrew, a maintainer can build
+a self-contained zip (Harness Slides plus Node.js, Python, Google Cloud CLI and
+Poppler) that installs into Claude Code with `./install.sh`. It is separate from the
+installer above. See [the macOS bundle guide](tools/bundle-macos/README.md).
+
 ## Working with brands
 
 [Harness Brand](https://github.com/dbbaskette/harness-brand-skill) is the optional

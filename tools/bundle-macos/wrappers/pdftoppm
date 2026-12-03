@@ -1,0 +1,6 @@
+#!/bin/bash
+# Harness Slides bundle: run the bundled pdftoppm with the bundle's tools first on PATH.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+. "$here/env.sh"
+exec "$HARNESS_BUNDLE/vendor/poppler/bin/pdftoppm" "$@"
