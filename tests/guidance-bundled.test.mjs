@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, symlink, realpath } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, readdir, rm, symlink, realpath, cp, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -80,4 +80,25 @@ test('the command line takes --from-dir for start only and runs without git on P
   await assert.rejects(exec(process.execPath, [helper, 'resume', '--project', f.project, '--task', result.task, '--from-dir', f.bundled], { env }), /Invalid guidance action options/);
   const resumed = JSON.parse((await exec(process.execPath, [helper, 'resume', '--project', f.project, '--task', result.task], { env })).stdout);
   assert.equal(resumed.revision, revision);
+});
+test('a runtime that carries bundled-guidance/ starts from it when no folder, source or revision is given', async t => {
+  const f = await fixture(t), shipped = join(f.runtime, 'bundled-guidance');
+  await cp(f.bundled, shipped, { recursive: true });
+  // As Harness Brand calls it: a project and nothing else.
+  const result = await start({ project: f.project, runtime: f.runtime });
+  assert.equal(result.freshness, 'bundled'); assert.equal(result.revision, revision);
+  assert.equal(JSON.parse(await readFile(join(result.guidance, '..', 'pin.json'), 'utf8')).origin, 'bundled');
+  // An explicit folder still wins over the shipped one.
+  const other = 'b'.repeat(40);
+  await writeFile(join(f.bundled, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: other }));
+  assert.equal((await run(f)).revision, other);
+  // A broken shipped folder is refused, not skipped for the network.
+  await writeFile(join(shipped, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: 'main' }));
+  await assert.rejects(start({ project: f.project, runtime: f.runtime }), /Invalid bundled guidance source record/);
+});
+test('a runtime without bundled-guidance/ keeps fetching public main', async t => {
+  const f = await fixture(t);
+  // This checkout is such a runtime: with no Git on PATH, start fails at the fetch instead of using any local folder.
+  await assert.rejects(exec(process.execPath, [helper, 'start', '--project', f.project], { env: { HOME: f.dir, PATH: join(f.dir, 'no-tools') } }), /Guidance fetch failed/);
+  await assert.rejects(stat(join(fileURLToPath(new URL('..', import.meta.url)), 'bundled-guidance')), { code: 'ENOENT' });
 });

@@ -156,9 +156,18 @@ async function localGuidance(dir, config) {
   }
   return { commit: record.revision, listing, needs: manifest.minimumRuntime };
 }
+// An offline installation (the macOS bundle) carries its guidance inside the runtime, in bundled-guidance/ with its
+// guidance-source.json. A start that names no folder, source or revision then uses it, so callers that only pass a
+// project (Harness Brand's guidance command) work offline too. A repository runtime has no such folder.
+async function shippedGuidance(runtime) {
+  const dir = join(runtime, 'bundled-guidance');
+  try { await lstat(join(dir, 'guidance-source.json')); return dir; }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined; throw error; }
+}
 export async function start({ project, runtime = root, source, revision, fromDir } = {}) {
   const config = await settings(runtime), cache = await cacheFor(project, config, true);
   if (fromDir !== undefined && (revision !== undefined || source !== undefined)) throw new Error('Bundled guidance takes no revision or source.');
+  if (fromDir === undefined && source === undefined && revision === undefined) fromDir = await shippedGuidance(config.runtime);
   const lock = await open(join(cache, '.sync-lock'), 'wx', 0o600).catch(error => { if (error.code === 'EEXIST') throw new Error('Another guidance refresh is running; retry after it finishes.'); throw error; });
   let stage;
   try {
@@ -236,7 +245,7 @@ export async function resume({ project, task, runtime = root, cached = false } =
 async function main() {
   const { values, positionals } = parseArgs({ options: { project: { type: 'string' }, task: { type: 'string' }, revision: { type: 'string' }, 'from-dir': { type: 'string' }, help: { type: 'boolean' } }, allowPositionals: true });
   const [action, ...extra] = positionals;
-  if (values.help || !action) { console.log('Usage: node scripts/sync-guidance.mjs start|resume|cached|pin --project DIR [--task ID] [--revision COMMIT] [--from-dir DIR]\nstart --from-dir DIR snapshots bundled guidance from a local folder, offline, instead of fetching public main.\nOnly guidance refreshes. Executable helpers stay in the installed runtime; every action returns the one installed now.'); return; }
+  if (values.help || !action) { console.log('Usage: node scripts/sync-guidance.mjs start|resume|cached|pin --project DIR [--task ID] [--revision COMMIT] [--from-dir DIR]\nstart --from-dir DIR snapshots bundled guidance from a local folder, offline, instead of fetching public main.\nA runtime that carries bundled-guidance/ (the macOS bundle) uses it for start when no folder or revision is given.\nOnly guidance refreshes. Executable helpers stay in the installed runtime; every action returns the one installed now.'); return; }
   if (extra.length || !values.project || !['start', 'resume', 'cached', 'pin'].includes(action)) throw new Error('Choose an action and --project DIR.');
   if (values['from-dir'] !== undefined && action !== 'start') throw new Error('Invalid guidance action options.');
   if ((action === 'start' && (values.task || values.revision)) || (action === 'pin' && (!values.revision || values.task)) || (['resume', 'cached'].includes(action) && (!values.task || values.revision))) throw new Error('Invalid guidance action options.');
