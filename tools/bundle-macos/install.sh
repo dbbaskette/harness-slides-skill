@@ -6,24 +6,31 @@
 #   ./install.sh               install or upgrade, then sign in to Google (opens the browser)
 #   ./install.sh --skip-login  install or upgrade without the Google sign-in
 #   ./install.sh --force       replace another harness-slides skill link without asking
+#   ./install.sh --libreoffice / --no-libreoffice
+#                              download and install LibreOffice (optional, for local previews) without asking / skip it
 #   ./uninstall.sh             (same as ./install.sh --uninstall) remove what the install set up and put back what
 #                              it replaced: skill links, Harness Brand, its brands-folder setting
 #   ./uninstall.sh --restore-previous
 #                              also put back a harness-slides folder an earlier --force moved aside
+#   ./uninstall.sh --remove-libreoffice
+#                              also remove LibreOffice if this install added it (otherwise it asks; no terminal: kept)
 #
 # It also installs Harness Brand with its own installer, the brand shortcut skills and the bundled brands folder,
 # asking first when another Harness Brand or brands folder is set up (--force: without asking).
 # It changes nothing else: no shell startup files, no system settings, no other skill installs.
 set -euo pipefail
 
-skip_login=0 force=0 uninstall=0 restore_previous=0
+skip_login=0 force=0 uninstall=0 restore_previous=0 libreoffice=ask remove_libreoffice=0
 for arg in "$@"; do
   case "$arg" in
     --skip-login) skip_login=1 ;;
     --force) force=1 ;;
     --uninstall) uninstall=1 ;;
     --restore-previous) restore_previous=1 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --libreoffice) libreoffice=yes ;;
+    --no-libreoffice) libreoffice=no ;;
+    --remove-libreoffice) remove_libreoffice=1 ;;
+    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -282,6 +289,18 @@ if [ "$uninstall" = 1 ]; then
       fi
     fi
   fi
+  # LibreOffice, only when this install added it and it is still there; it asks first (no terminal: kept).
+  lo_path="$(state_get lo_path)"
+  if [ "$(state_get lo_added)" = 1 ] && [ -n "$lo_path" ] && [ -d "$lo_path" ]; then
+    remove_lo=0
+    if [ "$remove_libreoffice" = 1 ]; then remove_lo=1
+    elif [ -t 0 ]; then
+      printf 'Remove LibreOffice that the Harness Slides install added (%s)? [y/N] ' "$lo_path"; read -r answer || answer=
+      case "$answer" in y|Y|yes|YES) remove_lo=1 ;; esac
+    fi
+    if [ "$remove_lo" = 1 ]; then rm -rf "$lo_path"; removed "LibreOffice ($lo_path), which the install added"
+    else left "LibreOffice at $lo_path (the install added it; ./uninstall.sh --remove-libreoffice removes it)"; fi
+  fi
   # Poppler's font cache, made by the bundle's fontconfig file.
   if [ -d "$HOME/Library/Caches/Harness Slides Bundle" ]; then rm -rf "$HOME/Library/Caches/Harness Slides Bundle"; removed "the bundle's font cache"; fi
   # The Google Cloud CLI folder an install created, if nobody signed in with it; otherwise the sign-in is kept.
@@ -362,6 +381,9 @@ $item"; fi
 done
 created_dirs="$(printf '%s\n' "$created_dirs" | sed '/^$/d')"
 gcloud_created="$(state_get gcloud_created)"
+# LibreOffice this bundle's installs added (kept while the app is there, so uninstall can offer to remove it).
+lo_added="$(state_get lo_added)"; lo_path="$(state_get lo_path)"
+if [ "$lo_added" = 1 ] && [ ! -d "$lo_path" ]; then lo_added="" lo_path=""; fi
 if [ -z "$gcloud_created" ]; then if [ -e "$config_home/gcloud" ]; then gcloud_created=0; else gcloud_created=1; fi; fi
 conflicts="" replace_shortcuts=0
 if [ "$hb_present" = 1 ] && [ "$hb_owned" != 1 ] && [ "$hb_took_over" != 1 ]; then
@@ -419,7 +441,7 @@ write_state() {
   {
     printf '# Written by the Harness Slides bundle install.sh: what it set up and replaced, for ./uninstall.sh.\n'
     printf 'brands=1\nhb_installed_by_bundle=%s\npointer_set=1\npointer_before=%s\n' "$hb_owned" "$pointer_before"
-    printf 'slides_link_before=%s\ngcloud_created=%s\n' "$slides_before" "$gcloud_created"
+    printf 'slides_link_before=%s\ngcloud_created=%s\nlo_added=%s\nlo_path=%s\n' "$slides_before" "$gcloud_created" "$lo_added" "$lo_path"
     printf 'hb_saved_name=%s\nhb_current_before=%s\nhb_current_set=%s\n' "$hb_saved_name" "$hb_current_before" "$hb_current_set"
     if [ -n "$created_dirs" ]; then printf '%s\n' "$created_dirs" | sed 's/^/created_dir=/'; fi
     if [ -n "$hb_links" ]; then printf '%s\n' "$hb_links" | sed 's/^/link=/'; fi
@@ -513,7 +535,7 @@ record_links() {
   now="$(hb_links_now)"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    path="${line%%$tab*}"; set="${line#*$tab}"
+    path="${line%%"$tab"*}"; set="${line#*"$tab"}"
     prior="$(printf '%s\n' "$hb_links" | cut -f1 | grep -Fx -- "$path" || true)"
     if [ -n "$prior" ]; then was="$(field_for "$hb_links" "$path" 3)"
     else
@@ -528,7 +550,7 @@ EOF
   # Recorded links that no longer lead into Harness Brand stay recorded; uninstall checks each before it acts.
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    path="${line%%$tab*}"
+    path="${line%%"$tab"*}"
     printf '%s' "$kept" | cut -f1 | grep -Fxq -- "$path" || kept="$kept$line
 "
   done <<EOF
@@ -537,10 +559,17 @@ EOF
   hb_links="$(printf '%s' "$kept" | sed '/^$/d')"
   write_state
 }
-shim=""
-# The git stand-in is removed however the script ends.
-trap 'if [ -n "$shim" ]; then rm -rf "$shim"; fi' EXIT
-trap 'if [ -n "$shim" ]; then rm -rf "$shim"; fi; exit 130' INT TERM
+shim="" lo_tmp="" lo_mnt=""
+# The git stand-in, a mounted LibreOffice image and its download are removed however the script ends.
+cleanup() {
+  if [ -n "$shim" ]; then rm -rf "$shim"; fi
+  if [ -n "$lo_mnt" ] && [ -d "$lo_mnt" ]; then /usr/bin/hdiutil detach -quiet "$lo_mnt" >/dev/null 2>&1 || /usr/bin/hdiutil detach -quiet -force "$lo_mnt" >/dev/null 2>&1 || true; fi
+  lo_mnt=""
+  if [ -n "$lo_tmp" ]; then rm -rf "$lo_tmp"; fi
+  lo_tmp=""
+}
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT TERM
 install_brands() {
   local flag="" shortcuts name claude_skills wheels_url line real
   if ! "$bin/node" -e '
@@ -600,6 +629,73 @@ if [ "$with_brands" = 1 ]; then
   step "Installing Harness Brand and the company brands"
   if ! install_brands; then brand_failed=1; fi
 fi
+
+# LibreOffice: optional, never in the zip. Downloaded from The Document Foundation, checked against the pinned sha256,
+# its code signature and Gatekeeper (it is notarized; its quarantine flag is left alone), and copied to /Applications,
+# or ~/Applications when /Applications is not writable. No sudo. Any failure is one warning; the install carries on and
+# its exit status does not change. HARNESS_BUNDLE_APPS_DIR (for tests) is then the only place looked in and installed to.
+lo_later="Add it later with ./install.sh --libreoffice (re-run), or brew install --cask libreoffice."
+lo_warn() { say "  WARNING: LibreOffice was not installed: $1. Google rendering works after you sign in. $lo_later"; cleanup; }
+lo_find() {
+  local app
+  if [ -n "${HARNESS_BUNDLE_APPS_DIR:-}" ]; then
+    app="$HARNESS_BUNDLE_APPS_DIR/LibreOffice.app/Contents/MacOS/soffice"; [ -x "$app" ] && printf '%s' "$app"; return 0
+  fi
+  if command -v soffice >/dev/null 2>&1; then command -v soffice; return 0; fi
+  for app in /Applications/LibreOffice.app "$HOME/Applications/LibreOffice.app"; do
+    if [ -x "$app/Contents/MacOS/soffice" ]; then printf '%s' "$app/Contents/MacOS/soffice"; return 0; fi
+  done
+  return 0
+}
+install_libreoffice() {
+  local found pin version url sha size apps dmg actual answer err
+  found="$(lo_find)"
+  if [ -n "$found" ]; then say "  LibreOffice is already installed ($found); skipped."; return 0; fi
+  if ! pin="$("$bin/node" -e 'const l = require(process.argv[1]).libreoffice; if (!l) process.exit(1); console.log([l.version, l.url, l.sha256, l.sizeMB].join("\t"))' "$dest/bundle.json" 2>/dev/null)"; then
+    lo_warn "this bundle names no LibreOffice download"; return 0
+  fi
+  IFS="$tab" read -r version url sha size <<PIN
+$pin
+PIN
+  case "$libreoffice" in
+    no) say "  Skipped (--no-libreoffice). $lo_later"; return 0 ;;
+    yes) ;;
+    *)
+      if [ ! -t 0 ]; then say "  Skipped: no terminal to ask in. $lo_later"; return 0; fi
+      printf 'Install LibreOffice %s (~%s MB download) for local previews? [Y/n] ' "$version" "$size"; read -r answer || answer=n
+      case "$answer" in ""|y|Y|yes|YES) ;; *) say "  Skipped. $lo_later"; return 0 ;; esac ;;
+  esac
+  if [ -n "${HARNESS_BUNDLE_APPS_DIR:-}" ]; then apps="$HARNESS_BUNDLE_APPS_DIR"
+  elif [ -w /Applications ]; then apps=/Applications
+  else apps="$HOME/Applications"; fi
+  if ! mkdir -p "$apps" 2>/dev/null || [ ! -w "$apps" ]; then lo_warn "$apps is not writable"; return 0; fi
+  if [ -e "$apps/LibreOffice.app" ]; then lo_warn "$apps/LibreOffice.app already exists"; return 0; fi
+  lo_tmp="$dest/.libreoffice-download.$$"
+  rm -rf "$lo_tmp"
+  if ! mkdir -p "$lo_tmp/mnt"; then lo_warn "could not make a download folder in $dest"; return 0; fi
+  dmg="$lo_tmp/LibreOffice.dmg"
+  say "  Downloading LibreOffice $version (~$size MB) from The Document Foundation"
+  if ! err="$(/usr/bin/curl -fL --retry 3 --connect-timeout 30 --silent --show-error -o "$dmg" "$url" 2>&1)"; then
+    lo_warn "the download failed ($(printf '%s' "$err" | tail -1 | sed 's/^curl: //'))"; return 0
+  fi
+  actual="$(/usr/bin/shasum -a 256 "$dmg" | cut -d' ' -f1)"
+  if [ "$actual" != "$sha" ]; then lo_warn "the download does not match its pinned sha256 (got $actual)"; return 0; fi
+  say "  ok  sha256 matches the pin"
+  if ! /usr/bin/hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$lo_tmp/mnt" "$dmg" >/dev/null 2>&1; then lo_warn "the disk image did not open"; return 0; fi
+  lo_mnt="$lo_tmp/mnt"
+  if [ ! -d "$lo_mnt/LibreOffice.app" ]; then lo_warn "the disk image holds no LibreOffice.app"; return 0; fi
+  if ! /usr/bin/codesign --verify --deep --strict "$lo_mnt/LibreOffice.app" >/dev/null 2>&1; then lo_warn "its code signature does not verify"; return 0; fi
+  say "  ok  code signature verifies"
+  if ! /usr/sbin/spctl --assess --type execute "$lo_mnt/LibreOffice.app" >/dev/null 2>&1; then lo_warn "Gatekeeper does not accept it"; return 0; fi
+  say "  ok  Gatekeeper accepts it"
+  if ! /usr/bin/ditto "$lo_mnt/LibreOffice.app" "$apps/LibreOffice.app"; then rm -rf "$apps/LibreOffice.app"; lo_warn "it could not be copied to $apps (disk full?)"; return 0; fi
+  cleanup
+  lo_added=1 lo_path="$apps/LibreOffice.app"
+  write_state
+  say "  Installed LibreOffice $version at $lo_path"
+}
+step "LibreOffice (optional, for local previews)"
+install_libreoffice || true
 
 login_hint="\"$bin/gcloud\" auth login --enable-gdrive-access --force"
 # Branding prompts, from what is installed: the brand names Harness Brand lists, the shortcut skills it made, and the
@@ -681,13 +777,15 @@ Google sign-in (again, or as another account)
 
 Upgrade: unzip a newer bundle and run its ./install.sh.
 Remove: ./uninstall.sh in this folder. It removes what the install set up and puts back what it
-replaced (skill links, Harness Brand, its brands-folder setting).
+replaced (skill links, Harness Brand, its brands-folder setting); it asks before removing a
+LibreOffice the install added (--remove-libreoffice: without asking).
 EOF
 if [ "$with_brands" = 1 ]; then
   cat <<EOF
 
-LibreOffice is optional: local previews and brand restyling's visual page review on this Mac
-(brew install --cask libreoffice). Google renders work without it once you are signed in.
+LibreOffice is optional: local previews and brand restyling's visual page review on this Mac.
+Google renders work without it once you are signed in. Add it later with ./install.sh --libreoffice
+or brew install --cask libreoffice.
 
 This install holds internal company brand assets: do not share the zip outside the company.
 EOF

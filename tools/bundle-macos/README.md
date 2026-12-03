@@ -76,6 +76,8 @@ Edit `versions.env`: change the version, URL and sha256 together.
 - Python: take the `cpython-3.12.*-aarch64-apple-darwin-install_only.tar.gz` line from the
   release's `SHA256SUMS` at github.com/astral-sh/python-build-standalone.
 - gcloud: download `google-cloud-cli-<version>-darwin-arm.tar.gz` and run `shasum -a 256` on it.
+- LibreOffice: pick the version under `https://download.documentfoundation.org/libreoffice/stable/`, take the
+  `mac/aarch64/LibreOffice_<v>_MacOS_aarch64.dmg` URL and the sha256 from `<URL>.sha256`, and set its size in MB.
 - Poppler: `brew upgrade poppler` on the build Mac, then set `POPPLER_VERSION` to the new
   `Cellar/poppler/<version>` (the build stops while they differ). `bundle.json` records the
   version and the sha256 of every shipped Poppler binary and library (`popplerFiles`).
@@ -106,8 +108,9 @@ The installed `SKILL.md` names the installed folder (filled in by `install.sh`) 
 the agent to run every command with `<bundle>/bin/node`.
 
 Not bundled: LibreOffice (optional, for local previews and brand restyling's visual page
-review: `brew install --cask libreoffice`; the wrappers use `/Applications/LibreOffice.app`
-when `soffice` is not on PATH). Google renders work without it after sign-in.
+review). Google renders work without it after sign-in. `install.sh` offers to download it (see
+below); the wrappers use `/Applications/LibreOffice.app`, then `~/Applications/LibreOffice.app`,
+when `soffice` is not on PATH (setting `HARNESS_SOFFICE` and adding its folder to the end of PATH).
 
 ## install.sh
 
@@ -117,7 +120,25 @@ when `soffice` is not on PATH). Google renders work without it after sign-in.
 ./install.sh --force       # replace another ~/.claude/skills/harness-slides without asking
 ./uninstall.sh             # = ./install.sh --uninstall: remove what the install set up, put back what it replaced
 ./uninstall.sh --restore-previous  # also put back a folder an earlier --force moved aside
+./install.sh --libreoffice # download and install LibreOffice without asking (--no-libreoffice: skip it)
+./uninstall.sh --remove-libreoffice  # also remove a LibreOffice the install added, without asking
 ```
+
+### LibreOffice
+
+After Harness Brand and before Google sign-in, when no `soffice` is found (PATH,
+`/Applications`, `~/Applications`), `install.sh` asks `Install LibreOffice <version> (~300 MB
+download) for local previews? [Y/n]` (no terminal: skipped, with how to add it later). It downloads
+the pinned `.dmg` (`LIBREOFFICE_*` in `versions.env`, copied into `bundle.json`; the build does not
+download it) with `/usr/bin/curl`, checks the sha256 with `/usr/bin/shasum`, mounts it read-only with
+`hdiutil` (detached by a trap), checks `codesign --verify --deep --strict` and `spctl --assess --type
+execute`, and `ditto`s the app to `/Applications`, or `~/Applications` when `/Applications` is not
+writable. No sudo; the quarantine flag is left alone. Any failure prints one warning and the install
+carries on with its exit status unchanged. The install record notes a LibreOffice it added;
+`./uninstall.sh` asks before removing it (no terminal: kept). The pin's sha256 is the one The
+Document Foundation publishes next to the file (`<URL>.sha256`, `<URL>.mirrorlist`). For tests,
+`HARNESS_BUNDLE_APPS_DIR` makes a folder the only place it looks in and installs to (the wrappers look
+there first too).
 
 It refuses anything but macOS on Apple Silicon, copies with `ditto`, removes the
 `com.apple.quarantine` flag from its own installed folder only, links the skill into

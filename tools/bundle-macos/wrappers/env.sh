@@ -13,7 +13,16 @@ export CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1
 export FONTCONFIG_FILE="$HARNESS_BUNDLE/vendor/poppler/etc/fonts/fonts.conf"
 # Harness Brand finds Harness Slides here first, so branded work run with the bundled node uses this bundle's runtime.
 export HARNESS_SLIDES_ROOT="$HARNESS_BUNDLE/runtime"
-# LibreOffice is optional and not bundled; use the app when it is installed but soffice is not on PATH.
-if [ -z "${HARNESS_SOFFICE:-}" ] && ! command -v soffice >/dev/null 2>&1 && [ -x /Applications/LibreOffice.app/Contents/MacOS/soffice ]; then
-  export HARNESS_SOFFICE=/Applications/LibreOffice.app/Contents/MacOS/soffice
+# LibreOffice is optional and not bundled (install.sh can download it). When soffice is not on PATH, use the app in
+# /Applications or ~/Applications (HARNESS_BUNDLE_APPS_DIR, a test override, first): HARNESS_SOFFICE for Harness Slides,
+# and its folder at the end of PATH for Harness Brand, which looks for soffice on PATH.
+if [ -z "${HARNESS_SOFFICE:-}" ] && ! command -v soffice >/dev/null 2>&1; then
+  for harness_app in ${HARNESS_BUNDLE_APPS_DIR:+"$HARNESS_BUNDLE_APPS_DIR/LibreOffice.app"} /Applications/LibreOffice.app "${HOME:-/nonexistent}/Applications/LibreOffice.app"; do
+    if [ -x "$harness_app/Contents/MacOS/soffice" ]; then
+      export HARNESS_SOFFICE="$harness_app/Contents/MacOS/soffice"
+      PATH="$PATH:$harness_app/Contents/MacOS"; export PATH
+      break
+    fi
+  done
+  unset harness_app
 fi

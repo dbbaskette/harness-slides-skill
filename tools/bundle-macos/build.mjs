@@ -30,7 +30,8 @@ if (process.platform !== 'darwin' || process.arch !== 'arm64') fail('Build on an
 
 // Pins.
 const pins = Object.fromEntries(readFileSync(join(here, 'versions.env'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).map(line => { const at = line.indexOf('='); return [line.slice(0, at), line.slice(at + 1)]; }));
-for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'POPPLER_FORMULA', 'POPPLER_VERSION']) if (!pins[key]) fail(`versions.env is missing ${key}`);
+for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'POPPLER_FORMULA', 'POPPLER_VERSION', 'LIBREOFFICE_VERSION', 'LIBREOFFICE_URL', 'LIBREOFFICE_SHA256', 'LIBREOFFICE_SIZE_MB']) if (!pins[key]) fail(`versions.env is missing ${key}`);
+if (!/^https:\/\/download\.documentfoundation\.org\/.+\.dmg$/.test(pins.LIBREOFFICE_URL) || !/^[0-9a-f]{64}$/.test(pins.LIBREOFFICE_SHA256) || !/^\d+$/.test(pins.LIBREOFFICE_SIZE_MB)) fail('versions.env: LIBREOFFICE_URL must be a .dmg on download.documentfoundation.org, LIBREOFFICE_SHA256 a sha256 and LIBREOFFICE_SIZE_MB a number.');
 
 // The zip is built from the committed tree, so it matches the revision it records.
 const commit = run('git', ['-C', repo, 'rev-parse', 'HEAD']).trim();
@@ -136,7 +137,7 @@ const noticeText = ['# Third-party notices', '', `Harness Slides ${version} for 
 writeFileSync(join(payload, 'THIRD_PARTY_NOTICES.md'), noticeText);
 writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.md'), noticeText);
 
-writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files, ...brandBundle.manifest }, null, 2) + '\n');
+writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files, libreoffice: { version: pins.LIBREOFFICE_VERSION, url: pins.LIBREOFFICE_URL, sha256: pins.LIBREOFFICE_SHA256, sizeMB: Number(pins.LIBREOFFICE_SIZE_MB), note: 'Not in the zip: install.sh offers to download it' }, ...brandBundle.manifest }, null, 2) + '\n');
 for (const script of ['install.sh', 'uninstall.sh']) { copyFileSync(join(here, script), join(stage, script)); chmodSync(join(stage, script), 0o755); }
 writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@FOLDER@', name).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')).replaceAll('@BRAND_NAMES@', brandSource.brands.map(b => b.name).join(', ')));
 

@@ -45,13 +45,16 @@ What install.sh changes
     bundled tools can run
   - Nothing else: no shell startup files, no system settings
 
-Optional: LibreOffice (brew install --cask libreoffice). It lets Harness Slides preview
-PowerPoint decks on this Mac without Google. Without it, previews render through Google
-Drive once you are signed in.
-Brand restyling also uses it for its visual page review; Google renders work without it.
+Optional: LibreOffice. It lets Harness Slides preview PowerPoint decks on this Mac without
+Google, and brand restyling use it for its visual page review. Without it, previews render
+through Google Drive once you are signed in. If it is not installed, install.sh offers to
+download it (~300 MB, from The Document Foundation, checked and copied to /Applications or
+~/Applications). --libreoffice installs it without asking, --no-libreoffice skips it. To add it
+later: ./install.sh --libreoffice  (or brew install --cask libreoffice).
 
 Upgrade: run install.sh from a newer bundle.
 Remove: ./uninstall.sh (in this folder). It removes what install.sh set up and puts back what it
 replaced: earlier skill links, a Harness Brand you had installed, its brands-folder setting. Add
 --restore-previous to also put back a harness-slides skill folder the install had moved aside.
+It asks before removing a LibreOffice the install added (--remove-libreoffice: without asking).
 Third-party licenses: THIRD_PARTY_NOTICES.md
