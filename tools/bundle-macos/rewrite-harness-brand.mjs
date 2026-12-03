@@ -21,7 +21,9 @@ const note = `> **In this install** run \`node\`, \`python3\` and \`gcloud\` as 
 // [file, [[pattern, replacement, already-rewritten text]...], insert the note?]
 const nodeHere = [/(?<![\w/".-])node scripts\/harness-brand\.mjs/g, `${node} scripts/harness-brand.mjs`, `${node} scripts/harness-brand.mjs`];
 const nodeNamed = [/(?<![\w/".-])node <Harness Brand>\/scripts\/harness-brand\.mjs/g, `${node} <Harness Brand>/scripts/harness-brand.mjs`, `${node} <Harness Brand>/scripts/harness-brand.mjs`];
-const pythonShortcut = [/(?<![\w/".-])python3 scripts\/brand\.py/g, `${python} scripts/brand.py`, `${python} scripts/brand.py`];
+// Harness Brand 1.5.2 and later already write the shortcut's commands with the rebranding runtime's own interpreter,
+// "<Harness Brand>/rebrand/.venv/bin/python3" scripts/brand.py, which runs without python3 on PATH: that counts as done.
+const pythonShortcut = [/(?<![\w/".-])python3 scripts\/brand\.py/g, `${python} scripts/brand.py`, `${python} scripts/brand.py`, /"[^"\n]*\/rebrand\/\.venv\/bin\/python3" scripts\/brand\.py/];
 const shortcuts = values.shortcuts.split(',').map(name => name.trim()).filter(Boolean);
 const files = [
   ['SKILL.md', [nodeHere], true],
@@ -37,9 +39,9 @@ for (const [name, rules, withNote] of files) {
   if (!existsSync(path)) { problems.push(`${name}: missing`); continue; }
   let text = readFileSync(path, 'utf8');
   const before = text;
-  for (const [pattern, replacement, done] of rules) {
+  for (const [pattern, replacement, done, alsoDone] of rules) {
     const found = text.match(pattern)?.length ?? 0;
-    if (!found && !text.includes(done)) { problems.push(`${name}: expected "${pattern.source.replace(/^\(\?<!\[[^\]]*\]\)/, '').replaceAll('\\', '')}"`); continue; }
+    if (!found && !text.includes(done) && !(alsoDone && alsoDone.test(text))) { problems.push(`${name}: expected "${pattern.source.replace(/^\(\?<!\[[^\]]*\]\)/, '').replaceAll('\\', '')}"`); continue; }
     text = text.replace(pattern, replacement);
   }
   if (withNote && !text.includes(note)) {
