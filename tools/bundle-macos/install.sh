@@ -7,17 +7,20 @@
 #   ./install.sh --skip-login  install or upgrade without the Google sign-in
 #   ./install.sh --force       replace another harness-slides skill link without asking
 #   ./install.sh --uninstall   remove the bundle folder, and the skill link if it points to the bundle
+#   ./install.sh --uninstall --restore-previous
+#                              also put back a harness-slides folder an earlier --force moved aside
 #
 # It changes nothing else: no shell startup files, no system settings, no other skill installs.
 set -euo pipefail
 
-skip_login=0 force=0 uninstall=0
+skip_login=0 force=0 uninstall=0 restore_previous=0
 for arg in "$@"; do
   case "$arg" in
     --skip-login) skip_login=1 ;;
     --force) force=1 ;;
     --uninstall) uninstall=1 ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --restore-previous) restore_previous=1 ;;
+    -h|--help) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -39,6 +42,30 @@ dest="$parent/Harness Slides Bundle"
 skills="$HOME/.claude/skills"
 link="$skills/harness-slides"
 runtime="$dest/runtime"
+# Where install --force moves a real harness-slides folder it displaces: outside the skills folder, so Claude Code
+# does not load it as a second skill. The timestamp makes the newest sort last.
+aside_prefix="$HOME/.claude/harness-slides.before-bundle."
+staging_prefix="$parent/.Harness Slides Bundle.installing."
+previous_prefix="$parent/.Harness Slides Bundle.previous."
+
+# Folders left by an install that was stopped part-way. One whose installer is still running is left alone. If the
+# bundle folder itself is missing, the newest previous copy is put back first, so a stopped upgrade loses nothing.
+clean_stale() {
+  local item pid newest=""
+  for item in "$previous_prefix"*; do
+    [ -d "$item" ] && [ -f "$item/bundle.json" ] || continue
+    pid="${item##*.}"; if kill -0 "$pid" 2>/dev/null; then continue; fi
+    newest="$item"
+  done
+  if [ -n "$newest" ] && [ ! -e "$dest" ]; then mv "$newest" "$dest"; say "Restored the previous bundle left by a stopped install."; fi
+  for item in "$previous_prefix"* "$staging_prefix"*; do
+    [ -e "$item" ] || continue
+    pid="${item##*.}"; if kill -0 "$pid" 2>/dev/null; then continue; fi
+    rm -rf "$item"; say "Removed a leftover from a stopped install: $item"
+  done
+}
+
+newest_aside() { local item found=""; for item in "$aside_prefix"*; do [ -e "$item" ] && found="$item"; done; printf '%s' "$found"; }
 
 # Where the existing skill link leads: none, bundle, or other.
 link_state() {
@@ -60,6 +87,30 @@ if [ "$uninstall" = 1 ]; then
     rm -rf "$dest"; say "Removed $dest"
   else
     say "No bundle folder at $dest"
+  fi
+  for item in "$previous_prefix"* "$staging_prefix"*; do
+    [ -e "$item" ] || continue
+    rm -rf "$item"; say "Removed a leftover from a stopped install: $item"
+  done
+  # A harness-slides folder that an earlier install --force moved aside.
+  aside="$(newest_aside)"
+  if [ -n "$aside" ]; then
+    say "A harness-slides skill folder that this bundle replaced was kept at: $aside"
+    if [ -e "$link" ] || [ -L "$link" ]; then
+      say "It was not put back, because $link is in use."
+    else
+      restore=0
+      if [ "$restore_previous" = 1 ]; then restore=1
+      elif [ -t 0 ]; then
+        printf 'Put it back at %s? [y/N] ' "$link"; read -r answer || answer=
+        case "$answer" in y|Y|yes|YES) restore=1 ;; esac
+      fi
+      if [ "$restore" = 1 ]; then
+        mkdir -p "$skills"; mv "$aside" "$link"; say "Restored it to $link"
+      else
+        say "Left it there. To put it back: ./install.sh --uninstall --restore-previous  (or move it to $link yourself)"
+      fi
+    fi
   fi
   # Poppler's font cache, made by the bundle's fontconfig file.
   if [ -d "$HOME/Library/Caches/Harness Slides Bundle" ]; then rm -rf "$HOME/Library/Caches/Harness Slides Bundle"; say "Removed the bundle's font cache."; fi
@@ -90,10 +141,13 @@ esac
 
 step "Copying the bundle to $dest"
 mkdir -p "$parent"
-staging="$parent/.Harness Slides Bundle.installing.$$"
-old="$parent/.Harness Slides Bundle.previous.$$"
+clean_stale
+staging="$staging_prefix$$"
+old="$previous_prefix$$"
 rm -rf "$staging" "$old"
-trap 'rm -rf "$staging"' EXIT
+# On any exit before the swap is complete: drop the new copy, and put the previous install back if it was moved.
+on_exit() { rm -rf "$staging"; if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest" && say "Put the previous install back at $dest."; fi; }
+trap on_exit EXIT
 ditto "$payload" "$staging"
 # Files from a downloaded zip carry macOS's quarantine flag, which stops the bundled tools from running.
 # It is removed from this bundle's own installed folder only.
@@ -108,7 +162,10 @@ if [ -e "$dest" ]; then
   [ -f "$dest/bundle.json" ] || die "$dest exists but is not this bundle; move it aside and run again."
   mv "$dest" "$old"
 fi
-mv "$staging" "$dest"
+if ! mv "$staging" "$dest"; then
+  if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest"; fi
+  die "Could not move the new bundle into place. The previous install, if any, is back at $dest; nothing else changed."
+fi
 trap - EXIT
 rm -rf "$old"
 say "Installed $(sed -n 's/.*"commit": *"\([^"]\{12\}\).*/\1/p' "$dest/bundle.json" | head -1) to $dest"
@@ -116,19 +173,21 @@ say "Installed $(sed -n 's/.*"commit": *"\([^"]\{12\}\).*/\1/p' "$dest/bundle.js
 step "Linking into Claude Code"
 mkdir -p "$skills"
 if [ "$replace_link" = 1 ] && [ ! -L "$link" ]; then
-  # Outside the skills folder, so Claude Code does not load it as a second harness-slides.
-  aside="$HOME/.claude/harness-slides.before-bundle.$(date +%Y%m%d%H%M%S)"
-  mv "$link" "$aside"; say "Moved the existing $link aside to $aside (nothing deleted)."
+  aside="$aside_prefix$(date +%Y%m%d%H%M%S)"
+  mv "$link" "$aside"; say "Moved the existing $link aside to $aside (nothing deleted; ./install.sh --uninstall --restore-previous puts it back)."
 fi
 ln -sfn "$runtime" "$link"
 say "$link -> $runtime"
 
 step "Checking the bundled tools"
 bin="$dest/bin"
+failed=""
+# A tool that does not run is reported and remembered; the install carries on to sign-in and the instructions,
+# and exits non-zero at the end.
 check() {
-  local name="$1"; shift
-  local out
-  if out="$("$@" 2>&1)"; then say "  ok  $name: $(printf '%s' "$out" | tr -s ' \n' '  ' | cut -c1-80)"; else say "  FAILED  $name"; printf '%s\n' "$out" | tail -5; die "$name does not run; see above."; fi
+  local name="$1" out; shift
+  if out="$("$@" 2>&1)"; then say "  ok  $name: $(printf '%s' "$out" | tr -s ' \n' '  ' | cut -c1-80)"
+  else say "  FAILED  $name:"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; failed="$failed $name"; fi
 }
 check node "$bin/node" --version
 check python3 "$bin/python3" --version
@@ -138,12 +197,19 @@ check pdfinfo "$bin/pdfinfo" -v
 check harness-slides "$bin/harness-slides" version
 
 step "Harness Slides doctor"
-"$bin/harness-slides" doctor | "$bin/node" -e '
+# Informational only: a doctor that fails or prints something unexpected is a warning, never the end of the install.
+if report="$("$bin/harness-slides" doctor 2>/dev/null)" && summary="$(printf '%s' "$report" | "$bin/node" -e '
 let text = ""; process.stdin.on("data", d => text += d).on("end", () => {
   const r = JSON.parse(text);
+  if (!r || typeof r.tools !== "object" || typeof r.routes !== "object") throw new Error("unexpected doctor report");
   for (const [name, tool] of Object.entries(r.tools)) if (name !== "pillow") console.log(`  ${tool.available ? "found  " : "missing"} ${name}${tool.available ? "" : name === "soffice" ? " (optional: brew install --cask libreoffice, for local previews)" : ""}`);
-  for (const [name, route] of Object.entries(r.routes)) if (name !== "imageWorkerTests") console.log(`  ${route.ready ? "ready  " : "not ready"} ${name}${route.ready ? "" : " (missing " + route.missing.join(", ") + ")"}`);
-});'
+  for (const [name, route] of Object.entries(r.routes)) if (name !== "imageWorkerTests") console.log(`  ${route.ready ? "ready  " : "not ready"} ${name}${route.ready ? "" : " (missing " + (route.missing || []).join(", ") + ")"}`);
+});' 2>/dev/null)"; then
+  say "$summary"
+else
+  say "  WARNING: the doctor check did not complete${failed:+ (tools that failed above:$failed)}."
+  say "  Run it yourself for details: \"$bin/harness-slides\" doctor"
+fi
 
 login_hint="\"$bin/gcloud\" auth login --enable-gdrive-access --force"
 drive_ok() { "$bin/harness-slides" drive check >/dev/null 2>&1; }
@@ -192,3 +258,7 @@ Google sign-in (again, or as another account)
 
 Upgrade: unzip a newer bundle and run its ./install.sh.  Remove: ./install.sh --uninstall
 EOF
+if [ -n "$failed" ]; then
+  printf '\nERROR: these bundled tools did not run:%s. Harness Slides may not work until this is fixed;\nre-run ./install.sh, and if it persists, send the output above to whoever gave you this zip.\n' "$failed" >&2
+  exit 1
+fi

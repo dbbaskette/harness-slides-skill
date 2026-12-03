@@ -53,12 +53,25 @@ to run them or repeat settled intake.
 Record the returned task ID with the work. Continue with
 `"@BUNDLE@/bin/node" "@BUNDLE@/runtime/scripts/sync-guidance.mjs" resume --project "<content-project>" --task <saved-id>`;
 do not start a new task merely to resume, inspect status, or revise the same
-work. Existing work retains its instructions; each start or resume returns the
-runtime installed now. Use that one.
+work. Existing work retains its instructions, not a runtime: each start or
+resume returns the runtime installed now. Use that one; never keep a runtime
+path between sessions or use one containing `versions/`.
 
-Wherever the guidance mentions updating with the shell installer or fetching
-public main, this install instead updates by running a newer bundle's
-`install.sh`; guidance freshness here is `bundled`.
+New tasks take the guidance bundled with this install (freshness `bundled`),
+not public main, and need no network or Git. A start that fails or is refused
+is reported as such, with its message; never describe guidance as current
+when the start did not succeed. Existing tasks resume from their saved
+snapshot. For an explicitly chosen older task, use `cached --task <saved-id>`
+instead of `resume`, and disclose that choice to the user.
+
+Installing a newer bundle (running a newer zip's `install.sh`) replaces the
+executable helpers and brings new guidance for new tasks; guidance refresh
+never installs or executes anything. Existing tasks keep their saved
+instructions on the newly installed runtime. Explicitly adopting the new
+guidance for existing work starts a new task and requires rechecking the
+affected review conclusions. Wherever the guidance says to update with the
+trusted shell installer, this install updates by running a newer bundle's
+`install.sh` instead.
 
 ## Google access
 

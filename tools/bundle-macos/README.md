@@ -53,7 +53,12 @@ Edit `versions.env`: change the version, URL and sha256 together.
 - Python: take the `cpython-3.12.*-aarch64-apple-darwin-install_only.tar.gz` line from the
   release's `SHA256SUMS` at github.com/astral-sh/python-build-standalone.
 - gcloud: download `google-cloud-cli-<version>-darwin-arm.tar.gz` and run `shasum -a 256` on it.
-- Poppler: `brew upgrade poppler` on the build Mac; its version is recorded in `bundle.json`.
+- Poppler: `brew upgrade poppler` on the build Mac, then set `POPPLER_VERSION` to the new
+  `Cellar/poppler/<version>` (the build stops while they differ). `bundle.json` records the
+  version and the sha256 of every shipped Poppler binary and library (`popplerFiles`).
+
+`bundle.json`'s `builtAt` is the source commit's time (or `SOURCE_DATE_EPOCH`), so rebuilding a
+commit records the same manifest; the zip itself is not byte-reproducible.
 
 ## What the zip contains
 
@@ -84,6 +89,7 @@ Harness Brand.
 ./install.sh --skip-login  # no Google sign-in
 ./install.sh --force       # replace another ~/.claude/skills/harness-slides without asking
 ./install.sh --uninstall   # remove the bundle folder; the skill link only if it points to the bundle
+./install.sh --uninstall --restore-previous  # also put back a folder an earlier --force moved aside
 ```
 
 It refuses anything but macOS on Apple Silicon, copies with `ditto`, removes the
@@ -94,6 +100,16 @@ that install's files; a real folder is moved to `~/.claude/harness-slides.before
 `drive check` already pass, otherwise `gcloud auth login --enable-gdrive-access --force`
 opens the browser. It ends with example prompts. It changes no shell startup files or
 system settings.
+
+A tool that fails its check, or a doctor run that fails, is reported and the install still
+reaches sign-in and the instructions; a failed tool check makes it exit 1 at the end. An
+upgrade copies the new bundle beside the old one and swaps them; if the swap fails or the
+run is stopped, the previous install is put back (now or on the next run), and leftovers
+of stopped runs are removed. `--uninstall` says where a folder moved aside by `--force` is
+and offers to put it back (a y/N question in Terminal; `--restore-previous` without asking).
+
+The `bin/` wrappers follow links to themselves, so linking e.g. `~/bin/gcloud` to
+`<bundle>/bin/gcloud` works.
 
 ## Test a build
 

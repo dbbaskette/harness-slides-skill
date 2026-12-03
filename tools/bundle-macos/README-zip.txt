@@ -25,4 +25,5 @@ Optional: LibreOffice (brew install --cask libreoffice) lets Harness Slides prev
 decks locally without Google. Without it, previews render through Google Drive.
 
 Upgrade: run install.sh from a newer bundle.   Remove: ./install.sh --uninstall
+(add --restore-previous to put back a harness-slides skill folder the install had moved aside)
 Third-party licenses: THIRD_PARTY_NOTICES.md

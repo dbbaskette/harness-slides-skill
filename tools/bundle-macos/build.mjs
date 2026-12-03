@@ -25,13 +25,17 @@ if (process.platform !== 'darwin' || process.arch !== 'arm64') fail('Build on an
 
 // Pins.
 const pins = Object.fromEntries(readFileSync(join(here, 'versions.env'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).map(line => { const at = line.indexOf('='); return [line.slice(0, at), line.slice(at + 1)]; }));
-for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'POPPLER_FORMULA']) if (!pins[key]) fail(`versions.env is missing ${key}`);
+for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'POPPLER_FORMULA', 'POPPLER_VERSION']) if (!pins[key]) fail(`versions.env is missing ${key}`);
 
 // The zip is built from the committed tree, so it matches the revision it records.
 const commit = run('git', ['-C', repo, 'rev-parse', 'HEAD']).trim();
 if (run('git', ['-C', repo, 'status', '--porcelain']).trim()) log('WARNING: uncommitted changes are not included; the zip is built from HEAD ' + commit.slice(0, 12));
 const pkg = JSON.parse(run('git', ['-C', repo, 'show', 'HEAD:package.json']));
 const version = pkg.version, name = `harness-slides-macos-arm64-${version}`;
+// The recorded build time is the source's, so rebuilding the same commit records the same bundle.json.
+const epoch = process.env.SOURCE_DATE_EPOCH ?? run('git', ['-C', repo, 'show', '-s', '--format=%ct', 'HEAD']).trim();
+if (!/^\d+$/.test(epoch)) fail('SOURCE_DATE_EPOCH must be whole seconds since 1970.');
+const builtAt = new Date(Number(epoch) * 1000).toISOString();
 
 mkdirSync(cache, { recursive: true });
 const work = join(out, `.work-${process.pid}`); rmSync(work, { recursive: true, force: true }); mkdirSync(work, { recursive: true });
@@ -117,7 +121,7 @@ const noticeText = ['# Third-party notices', '', `Harness Slides ${version} for 
 writeFileSync(join(payload, 'THIRD_PARTY_NOTICES.md'), noticeText);
 writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.md'), noticeText);
 
-writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt: new Date().toISOString(), arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version }, null, 2) + '\n');
+writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files }, null, 2) + '\n');
 copyFileSync(join(here, 'install.sh'), join(stage, 'install.sh')); chmodSync(join(stage, 'install.sh'), 0o755);
 writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version));
 
@@ -149,6 +153,8 @@ function relocatePoppler(target) {
   const formula = pins.POPPLER_FORMULA;
   let prefix;
   try { prefix = run('brew', ['--prefix', formula], { env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_ANALYTICS: '1' } }).trim(); } catch { fail(`Homebrew ${formula} is required: brew install ${formula}`); }
+  const pinned = realpathSync(prefix).split('/').pop();
+  if (pinned !== pins.POPPLER_VERSION) fail(`Homebrew has ${formula} ${pinned}, but versions.env pins POPPLER_VERSION=${pins.POPPLER_VERSION}. Install the pinned version, or set POPPLER_VERSION=${pinned} in tools/bundle-macos/versions.env after checking the new release, then rebuild.`);
   const cellarOf = file => { const match = /\/Cellar\/([^/]+)\/([^/]+)\//.exec(file); return match ? { formula: match[1], version: match[2], root: file.slice(0, match.index) + `/Cellar/${match[1]}/${match[2]}` } : null; };
   const binDir = join(target, 'bin'), libDir = join(target, 'lib'); mkdirSync(binDir, { recursive: true }); mkdirSync(libDir, { recursive: true });
   const system = ref => ref.startsWith('/usr/lib/') || ref.startsWith('/System/');
@@ -195,6 +201,8 @@ function relocatePoppler(target) {
     const cellar = cellarOf(job.source); if (cellar && !formulas.has(cellar.formula)) formulas.set(cellar.formula, cellar);
   }
   log(`poppler: ${jobs.length - 2} libraries from ${formulas.size} Homebrew formulae`);
+  // What was shipped, after relocation and signing: bin/<tool> and lib/<dylib> with their sha256.
+  const files = Object.fromEntries(jobs.map(job => [job.dest.slice(target.length + 1), sha256(job.dest)]).sort(([a], [b]) => a.localeCompare(b)));
   // Fontconfig would look for its configuration under Homebrew; the wrappers point it here instead.
   mkdirSync(join(target, 'etc', 'fonts'), { recursive: true });
   writeFileSync(join(target, 'etc', 'fonts', 'fonts.conf'), `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<!-- Harness Slides bundle: macOS font folders for Poppler's font substitution. -->\n<fontconfig>\n  <dir>/System/Library/Fonts</dir>\n  <dir>/Library/Fonts</dir>\n  <dir>~/Library/Fonts</dir>\n  <cachedir>~/Library/Caches/Harness Slides Bundle/fontconfig</cachedir>\n</fontconfig>\n`);
@@ -208,7 +216,7 @@ function relocatePoppler(target) {
     const files = readdirSync(cellar.root).filter(file => /^(copying|licen[cs]e|copyright|notice|lgpl|gpl|mpl|cpl)/i.test(file) && statSync(join(cellar.root, file)).isFile()).map(file => join(cellar.root, file));
     return { formula: cellar.formula, component: cellar.formula === formula ? 'Poppler (pdftoppm, pdfinfo)' : `${cellar.formula} (library used by Poppler)`, version: cellar.version, license: meta.license ?? 'see source', source: sourceFor(meta, cellar), files };
   });
-  return { version: formulas.get(formula)?.version ?? 'unknown', notices };
+  return { version: formulas.get(formula)?.version ?? 'unknown', notices, files };
 }
 // Homebrew describes its current formula, which can be newer than the build installed here. Then the archive URL is
 // rewritten to the installed version (also in underscore form, as NSS writes it) and labeled as derived.
