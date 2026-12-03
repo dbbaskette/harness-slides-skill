@@ -4,16 +4,20 @@
 // Pool files live in one Drive folder made by Harness Slides for the signed-in
 // account. Each preview takes the least recently used file and replaces its
 // contents with one Drive media upload that converts the PPTX in place, after
-// stamping the file with its new generation. If Drive refuses that, a new
-// converted file takes the slot and the old one goes to the Drive trash (never
-// permanent deletion). The upload is the preview's last write; after the render is
-// read back, the file's modifiedTime must still be the upload's, so a preview from
-// another computer cannot slip its pixels in. (Drive's version number is not used:
-// it was seen to rise on its own, with no write and modifiedTime unchanged.)
+// stamping the file with its new generation and this preview's lease. If Drive
+// refuses that, a new converted file takes the slot and the old one goes to the
+// Drive trash (never permanent deletion). The upload is the preview's last write.
+// Drive finishes converting after the upload answers and may record a later
+// modifiedTime then, so the file is read back once: it must still carry this
+// preview's lease and generation, and its modifiedTime then is the reference. After
+// the render is read back, the file must still show that modifiedTime and lease, so
+// a preview from another computer, which stamps its own lease first, cannot slip
+// its pixels in. (Drive's version number is not used: it was seen to rise on its
+// own, with no write and modifiedTime unchanged.)
 //
 // The machine-local state records the files, a generation per file and leases.
 // Leases are per computer: they keep previews on this computer off each other's
-// files; the modifiedTime check catches another computer.
+// files; the lease stamp and modifiedTime checks catch another computer.
 import {readFile,writeFile,mkdir,rename,lstat,open,rm,link} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {homedir,hostname} from 'node:os';
@@ -165,8 +169,8 @@ async function patiently(write,deps){
     catch(error){if(attempt>=(deps.attempts??3)||!/HTTP 5\d\d/.test(error.message))throw error;await (deps.sleep??(ms=>new Promise(r=>setTimeout(r,ms))))((deps.retryMs??1500)*attempt);}
   }
 }
-// The generation is stamped first and the contents uploaded last, so the upload's modifiedTime marks the last write.
-// Drive converts the PPTX in place and the ID stays.
+// The generation and lease are stamped first and the contents uploaded last. Drive converts the PPTX in place and the
+// ID stays; the upload's answer can carry a modifiedTime from before the conversion finished, so the caller reads it back.
 async function replaceInPlace(fileId,bytes,properties,deps){
   await patiently(()=>json(`https://www.googleapis.com/drive/v3/files/${fileId}?supportsAllDrives=true&fields=id`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({appProperties:properties})},deps),deps);
   const updated=await patiently(()=>json(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media&supportsAllDrives=true&fields=${fileFields}`,{method:'PATCH',headers:{'Content-Type':'application/vnd.openxmlformats-officedocument.presentationml.presentation'},body:bytes},deps),deps);
@@ -227,7 +231,7 @@ export async function poolPreview({file,size,fileId,render},deps={}){
       if(!picked.fileId){const found=(await search(`'${folderId}' in parents and trashed=false and mimeType='${slidesType}' and appProperties has { key='harnessPreviewPoolSlot' and value='${picked.slot}' }`,g)).find(f=>isPoolFile(f,picked.slot,folderId));if(found)current=found;}
     }
     generation=Math.max(generation,(Number(current?.appProperties?.harnessPreviewGeneration)||0)+1);
-    const properties={harnessPreviewPoolSlot:String(picked.slot),harnessPreviewGeneration:String(generation)};
+    const properties={harnessPreviewPoolSlot:String(picked.slot),harnessPreviewGeneration:String(generation),harnessPreviewLease:token};
     let written;
     if(current){
       try{
@@ -244,13 +248,18 @@ export async function poolPreview({file,size,fileId,render},deps={}){
         catch{trash='kept: Drive refused to move it to the trash';}
       }
     }else{written=await createFile(bytes,picked.slot,folderId,properties,g);route='created';if(picked.fileId)retired=picked.fileId;}
-    id=written.id;modified=written.modifiedTime;
+    id=written.id;
+    // Drive may finish the conversion after the upload answers, with a later modifiedTime. The settled time is read back
+    // while the file still carries this preview's lease and generation: another computer's preview stamps its own first.
+    const settled=await patiently(()=>metadata(id,g),g),stamp=settled?.appProperties;
+    if(!settled||settled.trashed||stamp?.harnessPreviewLease!==token||stamp?.harnessPreviewGeneration!==String(generation)||!(Date.parse(settled.modifiedTime)>=Date.parse(written.modifiedTime)))throw refuse(changedMessage,{code:'provider-failed',provider:'google'});
+    modified=settled.modifiedTime;
     const remote={id,name:poolFileName(picked.slot),url:fileUrl(id),pool:{slot:picked.slot,size,generation,receipt:receiptOf(id,generation),route,modifiedTime:modified,folder:{id:folderId,url:folderUrl(folderId),name:poolFolderName},...(trash?{previousFile:{fileId:retired,status:trash}}:{})}};
     if(render){
       await render(remote,g);
       // What was read back must still be this preview's upload: nothing written to the file since.
       const after=await patiently(()=>metadata(id,g),g);
-      if(after?.modifiedTime!==modified||after.trashed)throw refuse(changedMessage,{code:'provider-failed',provider:'google'});
+      if(after?.modifiedTime!==modified||after.trashed||after.appProperties?.harnessPreviewLease!==token)throw refuse(changedMessage,{code:'provider-failed',provider:'google'});
     }
     return remote;
   }finally{
