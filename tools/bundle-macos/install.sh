@@ -125,7 +125,7 @@ bin="$dest/bin"
 check() {
   local name="$1"; shift
   local out
-  if out="$("$@" 2>&1)"; then say "  ok  $name: $(printf '%s\n' "$out" | head -1)"; else say "  FAILED  $name"; printf '%s\n' "$out" | tail -5; die "$name does not run; see above."; fi
+  if out="$("$@" 2>&1)"; then say "  ok  $name: $(printf '%s' "$out" | tr -s ' \n' '  ' | cut -c1-80)"; else say "  FAILED  $name"; printf '%s\n' "$out" | tail -5; die "$name does not run; see above."; fi
 }
 check node "$bin/node" --version
 check python3 "$bin/python3" --version
