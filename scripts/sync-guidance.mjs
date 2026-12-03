@@ -138,17 +138,22 @@ async function localGuidance(dir, config) {
   if (record?.schema !== 1 || record.skill !== config.skill || typeof record.revision !== 'string' || !revisionPattern.test(record.revision)) throw new Error('Invalid bundled guidance source record.');
   const manifest = JSON.parse(await file(join(base, 'guidance', 'manifest.json')));
   if (manifest?.schema !== 1 || manifest.skill !== config.skill || manifest.entry !== 'SKILL.md') throw new Error('Unsupported guidance contract.');
+  if (typeof manifest.minimumRuntime !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.minimumRuntime)) throw new Error('Invalid bundled guidance manifest: minimumRuntime must be a version like 1.2.3.');
   const listing = [];
   async function walk(name) {
     const path = join(base, name), stat = await lstat(path);
     if (stat.isSymbolicLink()) throw new Error('Bundled guidance must contain regular files only.');
-    if (stat.isDirectory()) { for (const item of (await readdir(path)).sort()) { await walk(name ? name + '/' + item : item); if (listing.length > 500) return; } }
+    if (stat.isDirectory()) { for (const item of (await readdir(path)).sort()) { await walk(name + '/' + item); if (listing.length > 500) return; } }
     else if (stat.isFile() && allowed(name)) {
       if (stat.size > 1024 * 1024) throw new Error('Guidance file exceeds size limit.');
       listing.push({ name, mode: stat.mode & 0o111 ? '100755' : '100644', type: 'blob', size: stat.size, read: async () => { const bytes = await file(path); if (bytes.length !== stat.size) throw new Error('Guidance file changed while it was read.'); new TextDecoder('utf-8', { fatal: true }).decode(bytes); return bytes; } });
     }
   }
-  await walk('');
+  // Only what the allowlist can select is read: the entry and the two instruction folders.
+  for (const top of ['SKILL.md', 'references', 'upstream']) {
+    try { await lstat(join(base, top)); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+    await walk(top);
+  }
   return { commit: record.revision, listing, needs: manifest.minimumRuntime };
 }
 export async function start({ project, runtime = root, source, revision, fromDir } = {}) {

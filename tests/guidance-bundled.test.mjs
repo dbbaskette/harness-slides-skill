@@ -44,6 +44,10 @@ test('bundled guidance is refused when it needs a newer runtime, has a bad recor
   const f = await fixture(t);
   await writeFile(join(f.bundled, 'guidance/manifest.json'), JSON.stringify({ schema: 1, skill, entry: 'SKILL.md', minimumRuntime: '9.0.0' }));
   await assert.rejects(run(f), /requires 9\.0\.0 or newer; installed 0\.2\.0/);
+  for (const minimumRuntime of ['1.0', 'latest', 2, undefined]) {
+    await writeFile(join(f.bundled, 'guidance/manifest.json'), JSON.stringify({ schema: 1, skill, entry: 'SKILL.md', minimumRuntime }));
+    await assert.rejects(run(f), /Invalid bundled guidance manifest/);
+  }
   await writeFile(join(f.bundled, 'guidance/manifest.json'), JSON.stringify({ schema: 1, skill, entry: 'SKILL.md', minimumRuntime: '0.2.0' }));
   await writeFile(join(f.bundled, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: 'main' }));
   await assert.rejects(run(f), /Invalid bundled guidance source record/);
@@ -56,6 +60,15 @@ test('bundled guidance is refused when it needs a newer runtime, has a bad recor
   // No refusal leaves a task or the refresh lock behind.
   assert.deepEqual(await readdir(join(f.project, '.' + skill, 'guidance')), []);
   await assert.rejects(start({ project: f.project, runtime: f.runtime, fromDir: f.bundled, revision }), /no revision or source/);
+});
+test('bundled guidance reads only the entry and instruction folders, so other folders are never visited', async t => {
+  const f = await fixture(t);
+  // A link would be refused inside references/; in scripts/ or guidance/ it is not even looked at.
+  await symlink(join(f.dir, 'runtime'), join(f.bundled, 'scripts/linked'));
+  await symlink(join(f.dir, 'runtime/package.json'), join(f.bundled, 'guidance/linked.md'));
+  const result = await run(f);
+  assert.equal(result.freshness, 'bundled');
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(join(result.guidance, '..', 'pin.json'), 'utf8')).files).sort(), ['SKILL.md', 'references/design.md']);
 });
 test('the command line takes --from-dir for start only and runs without git on PATH', async t => {
   const f = await fixture(t);
