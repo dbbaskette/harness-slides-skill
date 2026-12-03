@@ -61,6 +61,8 @@ if [ "$uninstall" = 1 ]; then
   else
     say "No bundle folder at $dest"
   fi
+  # Poppler's font cache, made by the bundle's fontconfig file.
+  if [ -d "$HOME/Library/Caches/Harness Slides Bundle" ]; then rm -rf "$HOME/Library/Caches/Harness Slides Bundle"; say "Removed the bundle's font cache."; fi
   say "Google Cloud CLI sign-in (~/.config/gcloud) and your decks were left as they are."
   exit 0
 fi
