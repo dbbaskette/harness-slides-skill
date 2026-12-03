@@ -89,7 +89,7 @@ commit records the same manifest; the zip itself is not byte-reproducible.
 
 ```text
 harness-slides-macos-arm64-<version>/
-  install.sh  uninstall.sh  README.txt  THIRD_PARTY_NOTICES.md
+  install.sh  uninstall.sh  README.txt  THIRD_PARTY_NOTICES.md  Harness Slides Cheat Sheet.pdf
   payload/    -> copied to ~/Library/Application Support/Harness Slides Bundle/
     bin/      wrappers: put bin/ first on PATH, set CLOUDSDK_PYTHON, FONTCONFIG_FILE and HARNESS_SLIDES_ROOT, exec the tool
     runtime/  the skill (Claude Code links ~/.claude/skills/harness-slides here)
@@ -99,7 +99,7 @@ harness-slides-macos-arm64-<version>/
     brands/   the brand packs (Harness Brand's brands folder)
     wheels/   Python wheels for Harness Brand's rebranding runtime
     installer/rewrite-harness-brand.mjs  brand-shortcuts.txt
-    licenses/ bundle.json  THIRD_PARTY_NOTICES.md
+    licenses/ bundle.json  THIRD_PARTY_NOTICES.md  Harness Slides Cheat Sheet.pdf
 ```
 
 The runtime is unchanged: it finds `python3`, `pdftoppm`, `pdfinfo` and `gcloud` by name,
@@ -178,6 +178,19 @@ Before changing anything it asks (y/N; no terminal: stops; `--force`: goes ahead
 Brand was installed by something else, the brands-folder setting names another folder, or a
 shortcut name links elsewhere. It stops when `harness-brand` or a shortcut name is a real folder
 it did not make. A brands-folder setting changed since the last install is asked about again.
+
+### Upgrades and the cheat sheet
+
+Running any version's `install.sh` over an installed bundle replaces it (bundle, Harness Brand from
+the zip, brands, wheels, skill links) without asking about what the bundle itself installed, keeps
+the install record of what was there before the first install, skips LibreOffice and Google sign-in
+when they are already in place, and prints `Upgraded Harness Slides bundle <old> → <new>`.
+
+`cheat-sheet/cheat-sheet.html` (self-contained HTML and CSS, system fonts) is printed by the build
+with headless Chrome (`HARNESS_CHROME` overrides
+`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`; the build stops without it) to
+`Harness Slides Cheat Sheet.pdf`, at most two US-Letter pages, at the top of the zip and in the
+installed bundle folder. The install's closing text gives its installed path.
 
 ### What uninstall puts back
 

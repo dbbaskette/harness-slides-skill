@@ -18,6 +18,9 @@ Install
   3. At the end your browser opens to sign in to Google, so Harness Slides can create Google
      Slides decks in your Drive. Use --skip-login to do that later.
   4. Start a new Claude Code session and type:  /harness-slides Create a deck from brief.md
+  5. Cheat sheet: "Harness Slides Cheat Sheet.pdf" in this folder, also installed at
+     ~/Library/Application Support/Harness Slides Bundle/Harness Slides Cheat Sheet.pdf
+     (open it with:  open ~/Library/"Application Support/Harness Slides Bundle/Harness Slides Cheat Sheet.pdf")
 
 Branding (Harness Brand): name the brand in the request. Installed brands:
   @BRAND_NAMES@
@@ -52,7 +55,8 @@ download it (~300 MB, from The Document Foundation, checked and copied to /Appli
 ~/Applications). --libreoffice installs it without asking, --no-libreoffice skips it. To add it
 later: ./install.sh --libreoffice  (or brew install --cask libreoffice).
 
-Upgrade: run install.sh from a newer bundle.
+Upgrade: run install.sh from a newer bundle. It replaces the installed one without questions about
+what the bundle itself installed, and keeps the record of what was there before the first install.
 Remove: ./uninstall.sh (in this folder). It removes what install.sh set up and puts back what it
 replaced: earlier skill links, a Harness Brand you had installed, its brands-folder setting. Add
 --restore-previous to also put back a harness-slides skill folder the install had moved aside.

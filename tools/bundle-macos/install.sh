@@ -449,6 +449,10 @@ write_state() {
   mv "$state_file.tmp" "$state_file"
 }
 
+# An install already here is replaced whatever its version: the bundle owns it, so nothing about it is asked. Its install
+# record (what was there before the first install) stays as it is.
+old_version=""
+if [ -f "$dest/bundle.json" ]; then old_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$dest/bundle.json" | head -1 || true)"; fi
 step "Copying the bundle to $dest"
 mkdir -p "$parent"
 clean_stale
@@ -480,6 +484,7 @@ trap - EXIT
 rm -rf "$old"
 write_state
 say "Installed $(sed -n 's/.*"commit": *"\([^"]\{12\}\).*/\1/p' "$dest/bundle.json" | head -1) to $dest"
+if [ -n "$old_version" ]; then say "Upgraded Harness Slides bundle $old_version → $version"; fi
 
 step "Linking into Claude Code"
 mkdir -p "$skills"
@@ -648,7 +653,7 @@ lo_find() {
   return 0
 }
 install_libreoffice() {
-  local found pin version url sha size apps dmg actual answer err
+  local found pin version url sha size apps dmg actual answer err problem attempt
   found="$(lo_find)"
   if [ -n "$found" ]; then say "  LibreOffice is already installed ($found); skipped."; return 0; fi
   if ! pin="$("$bin/node" -e 'const l = require(process.argv[1]).libreoffice; if (!l) process.exit(1); console.log([l.version, l.url, l.sha256, l.sizeMB].join("\t"))' "$dest/bundle.json" 2>/dev/null)"; then
@@ -675,11 +680,20 @@ PIN
   if ! mkdir -p "$lo_tmp/mnt"; then lo_warn "could not make a download folder in $dest"; return 0; fi
   dmg="$lo_tmp/LibreOffice.dmg"
   say "  Downloading LibreOffice $version (~$size MB) from The Document Foundation"
-  if ! err="$(/usr/bin/curl -fL --retry 3 --connect-timeout 30 --silent --show-error -o "$dmg" "$url" 2>&1)"; then
-    lo_warn "the download failed ($(printf '%s' "$err" | tail -1 | sed 's/^curl: //'))"; return 0
-  fi
-  actual="$(/usr/bin/shasum -a 256 "$dmg" | cut -d' ' -f1)"
-  if [ "$actual" != "$sha" ]; then lo_warn "the download does not match its pinned sha256 (got $actual)"; return 0; fi
+  # A failed download, or one that does not match the pin (a mirror can serve a cut-off file), is tried once more.
+  problem=""
+  for attempt in 1 2; do
+    rm -f "$dmg"
+    if ! err="$(/usr/bin/curl -fL --retry 3 --connect-timeout 30 --silent --show-error -o "$dmg" "$url" 2>&1)"; then
+      problem="the download failed ($(printf '%s' "$err" | tail -1 | sed 's/^curl: //'))"
+    else
+      actual="$(/usr/bin/shasum -a 256 "$dmg" | cut -d' ' -f1)"
+      if [ "$actual" = "$sha" ]; then problem=""; break; fi
+      problem="the download does not match its pinned sha256 (got $actual)"
+    fi
+    if [ "$attempt" = 1 ]; then say "  $problem; trying once more"; fi
+  done
+  if [ -n "$problem" ]; then lo_warn "$problem"; return 0; fi
   say "  ok  sha256 matches the pin"
   if ! /usr/bin/hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$lo_tmp/mnt" "$dmg" >/dev/null 2>&1; then lo_warn "the disk image did not open"; return 0; fi
   lo_mnt="$lo_tmp/mnt"
@@ -756,6 +770,7 @@ Next steps
   1. Start a NEW Claude Code session (skills load when a session starts), in the folder
      where you want your decks, e.g.:  mkdir -p ~/Decks && cd ~/Decks && claude
   2. Ask for a deck. Harness Slides walks you through the story and the look before building.
+  3. Keep the cheat sheet handy:  open "$dest/Harness Slides Cheat Sheet.pdf"
 
 Example prompts (copy into Claude Code)
   /harness-slides Create an editable PowerPoint deck from brief.md for a 20-minute customer briefing

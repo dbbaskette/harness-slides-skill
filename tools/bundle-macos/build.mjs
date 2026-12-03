@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, readdirSync, realpathSync, copyFileSync, chmodSync, statSync, lstatSync, mkdtempSync, cpSync } from 'node:fs';
 import { join, dirname, basename, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { tmpdir, homedir } from 'node:os';
 
@@ -140,6 +140,12 @@ writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.md'), noticeText);
 writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files, libreoffice: { version: pins.LIBREOFFICE_VERSION, url: pins.LIBREOFFICE_URL, sha256: pins.LIBREOFFICE_SHA256, sizeMB: Number(pins.LIBREOFFICE_SIZE_MB), note: 'Not in the zip: install.sh offers to download it' }, ...brandBundle.manifest }, null, 2) + '\n');
 for (const script of ['install.sh', 'uninstall.sh']) { copyFileSync(join(here, script), join(stage, script)); chmodSync(join(stage, script), 0o755); }
 writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@FOLDER@', name).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')).replaceAll('@BRAND_NAMES@', brandSource.brands.map(b => b.name).join(', ')));
+
+// The cheat sheet: cheat-sheet/cheat-sheet.html printed to PDF with headless Chrome (HARNESS_CHROME to use another),
+// at the zip's top level and in the installed bundle folder. At most two US-Letter pages.
+const cheatName = 'Harness Slides Cheat Sheet.pdf';
+renderCheatSheet(join(stage, cheatName));
+copyFileSync(join(stage, cheatName), join(payload, cheatName));
 
 // Self-checks on the staged payload, with nothing from this machine on PATH.
 log('self-check');
@@ -367,4 +373,16 @@ function checkBrands(bare) {
   } catch (error) { fail(`The rebranding runtime does not install offline from the bundled wheels: ${String(error.stderr || error.message).split('\n').slice(-3).join(' ')}`); }
   finally { rmSync(venv, { recursive: true, force: true }); }
   log('  rebranding runtime: installs offline from the bundled wheels');
+}
+
+function renderCheatSheet(pdf) {
+  const chrome = process.env.HARNESS_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  if (!existsSync(chrome)) fail(`Google Chrome is needed to print the cheat sheet and was not found at ${chrome}. Install it, or set HARNESS_CHROME to a Chrome or Chromium binary.`);
+  const html = join(work, 'cheat-sheet.html'), profile = join(work, 'chrome-profile');
+  writeFileSync(html, readFileSync(join(here, 'cheat-sheet', 'cheat-sheet.html'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@BRAND_NAMES@', brandSource.brands.map(b => b.name).join(', ')));
+  const result = spawnSync(chrome, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--no-pdf-header-footer', `--user-data-dir=${profile}`, `--print-to-pdf=${pdf}`, pathToFileURL(html).href], { encoding: 'utf8', timeout: 120000 });
+  if (!existsSync(pdf) || statSync(pdf).size < 1000) fail(`Chrome did not print the cheat sheet: ${(result.stderr || String(result.error || '')).split('\n').filter(Boolean).slice(-2).join(' ')}`);
+  const pages = Number(/Pages:\s+(\d+)/.exec(run(join(payload, 'bin', 'pdfinfo'), [pdf], { env: { HOME: work, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } }))?.[1]);
+  if (!(pages >= 1 && pages <= 2)) fail(`The cheat sheet prints on ${pages} pages; it must fit on two. Tighten cheat-sheet/cheat-sheet.html.`);
+  log(`cheat sheet: ${pages} pages, ${(statSync(pdf).size / 1024).toFixed(0)} KB`);
 }
