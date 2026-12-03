@@ -2,7 +2,7 @@
 
 GitHub Releases lists what is published; `package.json` gives the version on `main`.
 Notes for tagged versions are in [releases/](releases/), for example
-[0.19.0](releases/v0.19.0.md).
+[1.6.0](releases/v1.6.0.md) and [0.19.0](releases/v0.19.0.md).
 
 GitHub Releases and immutable `v<package-version>` tags identify supported runtime
 code. The release ZIP contains the exact tagged source and installer; its SHA-256
