@@ -64,5 +64,7 @@ export function fakeDrive({account='person@example.invalid',refuseUpdate=false,f
   const writeAsAnother=(id,content)=>{const file=files.get(id);file.content=content;file.modifiedTime=stamp();};
   // Another computer's preview stamping a file with its own generation and lease, as its first write does.
   const stampAsAnother=(id,lease,generation)=>{const file=files.get(id);file.appProperties={...file.appProperties,harnessPreviewLease:lease,...(generation!==undefined?{harnessPreviewGeneration:String(generation)}:{})};file.modifiedTime=stamp();};
-  return {files,calls,writes,fetcher,state,writeAsAnother,stampAsAnother,brokenFiles,live:()=>[...files.values()].filter(f=>f.mimeType===slides&&!f.trashed)};
+  // Drive moving a file's modifiedTime on its own, a while after the upload, with nothing else changed.
+  const touch=id=>{files.get(id).modifiedTime=stamp();};
+  return {files,calls,writes,fetcher,state,writeAsAnother,stampAsAnother,touch,brokenFiles,live:()=>[...files.values()].filter(f=>f.mimeType===slides&&!f.trashed)};
 }

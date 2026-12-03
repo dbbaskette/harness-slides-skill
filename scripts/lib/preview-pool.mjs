@@ -12,7 +12,9 @@
 // preview's lease and generation, and its modifiedTime then is the reference. After
 // the render is read back, the file must still show that modifiedTime and lease, so
 // a preview from another computer, which stamps its own lease first, cannot slip
-// its pixels in. (Drive's version number is not used: it was seen to rise on its
+// its pixels in. If only modifiedTime moved, with this preview's lease and
+// generation still on the file, Drive moved it: the time is settled again and the
+// render read once more, with no new upload. (Drive's version number is not used: it was seen to rise on its
 // own, with no write and modifiedTime unchanged.)
 //
 // The machine-local state records the files, a generation per file and leases.
@@ -185,7 +187,8 @@ async function release(deps,change){
   }
 }
 
-// Put FILE into a pool file and run render(remote, deps) while the file is leased to this preview.
+// Put FILE into a pool file and run render(remote, deps) while the file is leased to this preview. render may be called a
+// second time, for the same file and upload, when Drive moved the file's modifiedTime on its own: it must be safe to redo.
 export async function poolPreview({file,size,fileId,render},deps={}){
   if(!file?.toLowerCase().endsWith('.pptx'))throw new Error('Input must be a .pptx path.');
   const bytes=await readFile(file);
@@ -251,15 +254,23 @@ export async function poolPreview({file,size,fileId,render},deps={}){
     id=written.id;
     // Drive may finish the conversion after the upload answers, with a later modifiedTime. The settled time is read back
     // while the file still carries this preview's lease and generation: another computer's preview stamps its own first.
-    const settled=await patiently(()=>metadata(id,g),g),stamp=settled?.appProperties;
-    if(!settled||settled.trashed||stamp?.harnessPreviewLease!==token||stamp?.harnessPreviewGeneration!==String(generation)||!(Date.parse(settled.modifiedTime)>=Date.parse(written.modifiedTime)))throw refuse(changedMessage,{code:'provider-failed',provider:'google'});
-    modified=settled.modifiedTime;
+    const changed=()=>refuse(changedMessage,{code:'provider-failed',provider:'google'});
+    const ours=file=>Boolean(file&&!file.trashed&&file.appProperties?.harnessPreviewLease===token&&file.appProperties?.harnessPreviewGeneration===String(generation));
+    const settle=async since=>{const file=await patiently(()=>metadata(id,g),g);if(!ours(file)||!(Date.parse(file.modifiedTime)>=Date.parse(since)))throw changed();return file.modifiedTime;};
+    modified=await settle(written.modifiedTime);
     const remote={id,name:poolFileName(picked.slot),url:fileUrl(id),pool:{slot:picked.slot,size,generation,receipt:receiptOf(id,generation),route,modifiedTime:modified,folder:{id:folderId,url:folderUrl(folderId),name:poolFolderName},...(trash?{previousFile:{fileId:retired,status:trash}}:{})}};
     if(render){
-      await render(remote,g);
-      // What was read back must still be this preview's upload: nothing written to the file since.
-      const after=await patiently(()=>metadata(id,g),g);
-      if(after?.modifiedTime!==modified||after.trashed||after.appProperties?.harnessPreviewLease!==token)throw refuse(changedMessage,{code:'provider-failed',provider:'google'});
+      for(let attempt=1;;attempt++){
+        await render(remote,g);
+        // What was read back must still be this preview's upload: nothing written to the file since.
+        const after=await patiently(()=>metadata(id,g),g);
+        if(ours(after)&&after.modifiedTime===modified)break;
+        // Drive can also move modifiedTime a few seconds after the upload, on its own. While the file still carries this
+        // preview's lease and generation, the time is settled again and the render read once more, with no new upload.
+        // A changed lease or generation, or a trashed file, is refused at once.
+        if(attempt>=2||!ours(after))throw changed();
+        modified=await settle(modified);remote.pool.modifiedTime=modified;
+      }
     }
     return remote;
   }finally{

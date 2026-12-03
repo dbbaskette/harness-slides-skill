@@ -209,8 +209,9 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
         await drive.exportPdf({fileId:remote.id,output:pdf},deps.google);
       }else{
         // The pool replaces its least recently used file and exports the render while that file is leased to this preview.
-        let leased=null;
-        try{remote=await drive.poolPreview({file:deck,size,fileId,render:async(r,google)=>{leased=r;await drive.exportPdf({fileId:r.id,output:pdf},google);}},deps.google);}
+        // The pool may ask for the render again; only the PDF this preview exported is removed first.
+        let leased=null,exported=false;
+        try{remote=await drive.poolPreview({file:deck,size,fileId,render:async(r,google)=>{leased=r;if(exported)await rm(pdf);await drive.exportPdf({fileId:r.id,output:pdf},google);exported=true;}},deps.google);}
         catch(error){remote=leased;throw error;}
       }
     } else {

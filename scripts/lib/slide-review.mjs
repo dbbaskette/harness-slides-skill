@@ -127,8 +127,9 @@ export async function renderGoogle({ file, output, selected, title, fileId, newP
         remote = fileId ? await d.updateDeck({ fileId, file }, google) : await d.importDeck({ file, name: `${previewPrefix}${title || 'Review'}`, preview: true }, google);
         await d.exportPdf({ fileId: remote.id, output: pdf }, google);
       } else {
-        let leased = null;
-        try { remote = await d.poolPreview({ file, size: poolSize, fileId, render: async (r, pooled) => { leased = r; await d.exportPdf({ fileId: r.id, output: pdf }, pooled); } }, google); }
+        // The pool may ask for the render again; only the PDF this preview exported is removed first.
+        let leased = null, exported = false;
+        try { remote = await d.poolPreview({ file, size: poolSize, fileId, render: async (r, pooled) => { leased = r; if (exported) await rm(pdf); await d.exportPdf({ fileId: r.id, output: pdf }, pooled); exported = true; } }, google); }
         catch (error) { remote = leased; throw error; }
       }
     } catch (error) { if (error.problem?.code === 'preview-replaced' || error.problem?.code === 'input-invalid') throw error; throw refuse(`Google Slides could not render the deck: ${String(error.message).split('\n')[0]}`, { code: 'provider-failed', provider: 'google' }); }

@@ -85,6 +85,15 @@ test('a render with the wrong page count, an unknown slide or a missing renderer
   assert.deepEqual((await readdir(dir)).filter(n=>['short','unknown','local','tools'].includes(n)),[]);
 });
 
+test('a Google preview the pool asks to render twice replaces only its own PDF and keeps its file names',async t=>{
+  const {dir,output}=await compiled(t);
+  let left=1;const drive=fakeDrive({onExport:async id=>{if(left>0){left--;drive.touch(id);}}}),google={tokenProvider:async()=>'token',fetcher:drive.fetcher,poolState:join(dir,'pool')};
+  const result=await previewComposition({file:output,output:join(dir,'twice'),'pool-size':'1'},{run:fakes().deps.run,google});
+  assert.equal(drive.calls.filter(c=>c[1].endsWith('/export')).length,2);assert.equal(result.pool.route,'created');
+  assert.match(await readFile(join(dir,'twice','deck.pdf'),'latin1'),/^%PDF-1\.7 /);
+  assert.ok((await readdir(join(dir,'twice'))).includes('slide-01.png'));
+});
+
 test('a reused render keeps its Drive link only while its pool file still shows it, and a replaced receipt is refused',async t=>{
   const {dir,output,c}=await compiled(t),drive=fakeDrive(),google={tokenProvider:async()=>'token',fetcher:drive.fetcher};
   // The project status reads the pool state the same way the CLI does, from the environment.
