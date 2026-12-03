@@ -4,16 +4,15 @@
 import { readFile, writeFile, mkdir, rename, rm, lstat, readdir, realpath, open } from 'node:fs/promises';
 import { resolve, join, dirname, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { execFile } from 'node:child_process';
-import { promisify, parseArgs } from 'node:util';
-import { createHash, randomUUID } from 'node:crypto';
+import { parseArgs } from 'node:util';
+import { randomUUID } from 'node:crypto';
 import { stableRuntime } from './lib/runtime-address.mjs';
-const exec = promisify(execFile), root = fileURLToPath(new URL('../', import.meta.url));
+import { exec, hash as sha } from './lib/common.mjs';
+const root = fileURLToPath(new URL('../', import.meta.url));
 const sources = {
   'harness-slides': { skill: 'harness-slides', repository: 'https://github.com/dbbaskette/harness-slides-skill.git' },
   'harness-research-skill': { skill: 'harness-research', repository: 'https://github.com/dbbaskette/harness-research-skill.git' },
 };
-const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const revisionPattern = /^[a-f0-9]{40,64}$/;
 const taskPattern = /^[a-f0-9]{32}$/;
 const allowed = name => name === 'SKILL.md' || /^(references|upstream)\/[\w./ -]+\.(md|json|toml|txt|yaml|yml)$/.test(name);

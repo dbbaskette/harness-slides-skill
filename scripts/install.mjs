@@ -5,9 +5,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { hash, digest } from './lib/common.mjs';
+import { hash, digest, exec } from './lib/common.mjs';
 const packageRoot=fileURLToPath(new URL('../',import.meta.url));
 const roots=['SKILL.md','LICENSE','NOTICE.md','package.json','package-lock.json','bootstrap','guidance','references','scripts','examples'];
 async function files(root) {
@@ -43,7 +41,7 @@ async function removeOthers(shared,id){
   return {removed,kept};
 }
 async function safeParent(path){await mkdir(path,{recursive:true});const resolved=await realpath(path);const stat=await lstat(resolved);if(!stat.isDirectory()||(stat.mode&0o022)!==0||typeof process.getuid==='function'&&stat.uid!==process.getuid())throw new Error(`Unsafe installer directory: ${path}`);return resolved;}
-export async function install({source=packageRoot,shared=process.platform==='darwin'?join(homedir(),'Library','Application Support','Harness Slides'):join(homedir(),'.local','share','harness-slides'),targets,home=homedir(),dryRun=false,dependencies=false,run=promisify(execFile)}={}) {
+export async function install({source=packageRoot,shared=process.platform==='darwin'?join(homedir(),'Library','Application Support','Harness Slides'):join(homedir(),'.local','share','harness-slides'),targets,home=homedir(),dryRun=false,dependencies=false,run=exec}={}) {
   source=resolve(source);shared=resolve(shared);
   targets??=['.agents/skills','.claude/skills','.cursor/skills'].map(path=>join(home,path,'harness-slides'));
   targets=targets.map(p=>resolve(p));

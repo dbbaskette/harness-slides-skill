@@ -3,9 +3,7 @@
 import { readdir, readFile, mkdir, writeFile, lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { hash, digest } from './lib/common.mjs';
+import { hash, digest, exec } from './lib/common.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 export async function syncBrandEngine(brandRoot) {
   brandRoot=resolve(brandRoot);const target=join(brandRoot,'scripts','engine'),payload=[];
@@ -13,7 +11,7 @@ export async function syncBrandEngine(brandRoot) {
   for(const folder of ['references','examples','scripts/lib'])for(const item of(await readdir(join(root,folder))).sort())if((await lstat(join(root,folder,item))).isFile())payload.push(`${folder}/${item}`);
   const checks={};
   for(const name of payload){const bytes=await readFile(join(root,name));checks[name]=hash(bytes);await mkdir(join(target,name,'..'),{recursive:true});await writeFile(join(target,name),bytes,{mode:0o644});}
-  let sourceCommit=null;try{sourceCommit=(await promisify(execFile)('git',['-C',root,'rev-parse','HEAD'])).stdout.trim();}catch{}
+  let sourceCommit=null;try{sourceCommit=(await exec('git',['-C',root,'rev-parse','HEAD'])).stdout.trim();}catch{}
   const pin={format:'harness-slides-engine-v1',version:JSON.parse(await readFile(join(root,'package.json'))).version,sourceCommit,contentDigest:digest(checks),files:checks};
   await writeFile(join(target,'engine-source.json'),JSON.stringify(pin,null,2)+'\n');
   return {target,files:payload.length,contentDigest:pin.contentDigest};

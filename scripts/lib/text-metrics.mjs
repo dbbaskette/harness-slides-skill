@@ -2,10 +2,8 @@
 import {readFile,lstat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {homedir} from 'node:os';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {hash} from './common.mjs';
-const exec=promisify(execFile),normal=s=>String(s??'').replace(/[\s_-]/g,'').toLowerCase();
+import {hash,exec} from './common.mjs';
+const normal=s=>String(s??'').replace(/[\s_-]/g,'').toLowerCase();
 export const textInsets=3.6,paragraphMultiple=1.25;
 
 async function candidates(family,bold) {

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-import { parseArgs, promisify } from 'node:util';
+import { parseArgs } from 'node:util';
 import { readFile, writeFile, mkdir, rm, realpath } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
-import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { json, saveJson, digest } from './lib/common.mjs';
 import { contract, coverage, sceneFindings } from './lib/scene.mjs';
@@ -19,7 +18,6 @@ import { runtimeVersion, capabilities } from './lib/runtime-version.mjs';
 import { searchRecipes } from './lib/layouts.mjs';
 import {proposeDesign,respondDesign,designStatus,getApprovedDesign,presentDesign,requireSceneDesign,designRevisionOf} from './lib/design-session.mjs';
 import {refuse,refusal,imageProblem} from './lib/refusals.mjs';
-const exec=promisify(execFile);
 export const help=`Harness Slides · brand-neutral editable decks
 Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
 

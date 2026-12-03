@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
-import { access, readFile, mkdir, mkdtemp, rename, rm, lstat, open, realpath } from 'node:fs/promises';
+import { access, readFile, writeFile, mkdir, mkdtemp, rename, rm, lstat, open, realpath } from 'node:fs/promises';
 import { homedir, platform } from 'node:os';
 import { join, resolve, dirname, extname, isAbsolute } from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { hash as sha } from './common.mjs';
 import { apiKey, defaultModel, aspectRatios, imageSizes, apis, checkModel, generateImage } from './gemini-api.mjs';
 
 const helper = fileURLToPath(new URL('../images/worker.py', import.meta.url));
@@ -105,7 +106,6 @@ export async function installImageRuntime(state, deps = {}) {
     await run('npm', ['install', '--prefix', join(temp, 'browser'), '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', 'playwright@1.58.0'], { progress: true });
     // Import/check versions before marking ready. No account or provider request.
     await run(join(temp, 'venv/bin/python'), ['-I', '-B', '-c', 'import gemini_webapi, PIL, curl_cffi']);
-    const { writeFile } = await import('node:fs/promises');
     await writeFile(join(temp, 'ready'), '1\n', { mode: 0o600 });
     try { await rename(temp, runtime); }
     catch (e) { if (!['EEXIST', 'ENOTEMPTY'].includes(e.code) || !await exists(join(runtime, 'ready'))) throw e; }
@@ -140,7 +140,6 @@ export async function signIn(state, runtime, deps = {}) {
   finally { if (context) await context.close(); }
 }
 
-const sha = data => createHash('sha256').update(data).digest('hex');
 const kinds = { png: { mime: 'image/png', ext: '.png' }, jpg: { mime: 'image/jpeg', ext: '.jpg' }, webp: { mime: 'image/webp', ext: '.webp' } };
 const isLink = async path => { try { return (await lstat(path)).isSymbolicLink(); } catch (e) { if (e.code === 'ENOENT') return false; throw e; } };
 // A receipt that cannot be parsed was caught mid-write by a crash or a second caller, so the send it guards is unknown.
