@@ -111,7 +111,7 @@ The native icon/chart procedures below still need live account evidence.
 
 `node tools/benchmark-render.mjs` measures real local rendering where LibreOffice
 and Poppler are installed. `--fixture` replaces that transport while retaining
-real native PPTX construction. The recorded [12-slide fixture run](measurements/2026-10-19-render-bundles.json)
+real native PPTX construction. The recorded [12-slide fixture run](archive/measurements/2026-10-19-render-bundles.json)
 had a 51.9 ms median unchanged reuse and rasterized only page 1 for a one-slide
 revision. This is orchestration evidence, not a comparison to historical native
 conversion timings or a production latency guarantee.
@@ -242,7 +242,7 @@ measurement records added afterward do not change that runtime.
 
 Measured context increase: 16 tokens on ordinary routes; conditionally 753 tokens
 of image guidance plus a 97-token normalized result. See the
-[measurement report](measurements/2026-10-07-gemini-images.md) and its JSON counts.
+[measurement report](archive/measurements/2026-10-07-gemini-images.md) and its JSON counts.
 These are `cl100k_base` counts and exclude image pixels/vision and conversation.
 
 Provider fixtures establish local orchestration, receipt recovery, classification,

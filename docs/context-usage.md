@@ -37,5 +37,5 @@ also exposes direct-handoff paths without the standalone bootstrap/start respons
 <!-- CONTEXT-USAGE:END -->
 
 Run `npm run context:update` after changing guidance, and `npm run context:check`
-to verify this report. See the [image measurement](measurements/2026-10-07-gemini-images.md)
+to verify this report. See the [image measurement](archive/measurements/2026-10-07-gemini-images.md)
 for an example of how optional guidance is measured.
