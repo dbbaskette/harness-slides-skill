@@ -195,7 +195,11 @@ LINKS
     fi
     return 0
   fi
-  # Harness Brand was there before the bundle: put that release back while current is still the bundle's.
+  # Harness Brand was there before the bundle: its cache goes if the bundle's time made it; the release it had comes back
+  # while current is still the bundle's.
+  if [ "$(state_get hb_cache_created)" = 1 ] && [ -d "$HOME/Library/Caches/harness-brand" ]; then
+    rm -rf "$HOME/Library/Caches/harness-brand"; removed "Harness Brand's cache, made while the bundle was installed"
+  fi
   saved="$(state_get hb_saved_name)"; before_link="$(state_get hb_current_before)"; set_link="$(state_get hb_current_set)"
   if [ -n "$saved" ] && [ -d "$hb_saved/$saved" ] && [ -n "$before_link" ] && [ -n "$set_link" ]; then
     if [ -L "$hb_current" ] && [ "$(readlink "$hb_current")" = "$set_link" ]; then
@@ -381,6 +385,11 @@ $item"; fi
 done
 created_dirs="$(printf '%s\n' "$created_dirs" | sed '/^$/d')"
 gcloud_created="$(state_get gcloud_created)"
+# Harness Brand's cache, when there was none before the first install: made while the bundle was installed, so removed
+# with it even when Harness Brand stays.
+hb_cache="$HOME/Library/Caches/harness-brand"
+hb_cache_created="$(state_get hb_cache_created)"
+if [ -z "$hb_cache_created" ]; then if [ -e "$hb_cache" ]; then hb_cache_created=0; else hb_cache_created=1; fi; fi
 # LibreOffice this bundle's installs added (kept while the app is there, so uninstall can offer to remove it).
 lo_added="$(state_get lo_added)"; lo_path="$(state_get lo_path)"
 if [ "$lo_added" = 1 ] && [ ! -d "$lo_path" ]; then lo_added="" lo_path=""; fi
@@ -441,7 +450,7 @@ write_state() {
   {
     printf '# Written by the Harness Slides bundle install.sh: what it set up and replaced, for ./uninstall.sh.\n'
     printf 'brands=1\nhb_installed_by_bundle=%s\npointer_set=1\npointer_before=%s\n' "$hb_owned" "$pointer_before"
-    printf 'slides_link_before=%s\ngcloud_created=%s\nlo_added=%s\nlo_path=%s\n' "$slides_before" "$gcloud_created" "$lo_added" "$lo_path"
+    printf 'slides_link_before=%s\ngcloud_created=%s\nlo_added=%s\nlo_path=%s\nhb_cache_created=%s\n' "$slides_before" "$gcloud_created" "$lo_added" "$lo_path" "$hb_cache_created"
     printf 'hb_saved_name=%s\nhb_current_before=%s\nhb_current_set=%s\n' "$hb_saved_name" "$hb_current_before" "$hb_current_set"
     if [ -n "$created_dirs" ]; then printf '%s\n' "$created_dirs" | sed 's/^/created_dir=/'; fi
     if [ -n "$hb_links" ]; then printf '%s\n' "$hb_links" | sed 's/^/link=/'; fi

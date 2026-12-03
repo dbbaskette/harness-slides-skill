@@ -208,7 +208,8 @@ the install created. A reinstall keeps what the first install recorded.
 while it still leads where the bundle set it, and says so otherwise; it warns when an earlier target
 no longer exists. It puts back the earlier Harness Brand release and `current` link (or removes
 Harness Brand when the bundle installed it), the brands-folder setting, a Google Cloud CLI settings
-folder the install created if nobody signed in with it, and empty folders it created; a real
+folder the install created if nobody signed in with it, Harness Brand's cache when there was none
+before the first install, and empty folders it created; a real
 `harness-slides` folder moved aside comes back with `--restore-previous`. It ends with a summary of
 what it removed and what it put back. Without a readable record it removes only skill links into the
 bundle folder and says what to check.
