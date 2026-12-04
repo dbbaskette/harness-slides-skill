@@ -471,7 +471,9 @@ rm -rf "$staging" "$old"
 # On any exit before the swap is complete: drop the new copy, and put the previous install back if it was moved.
 on_exit() { rm -rf "$staging"; if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest" && say "Put the previous install back at $dest."; fi; }
 trap on_exit EXIT
-ditto "$payload" "$staging"
+if ! ditto "$payload" "$staging"; then
+  die "Could not copy the bundle from $here. Nothing was installed or changed. If this folder is on a shared or network drive (a virtual machine's shared folder, a file server, a cloud-synced folder), copy the zip to this Mac's own disk, for example Downloads, unzip it there and run ./install.sh again."
+fi
 # Files from a downloaded zip carry macOS's quarantine flag, which stops the bundled tools from running.
 # It is removed from this bundle's own installed folder only.
 xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true

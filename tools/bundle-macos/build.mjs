@@ -147,6 +147,11 @@ const cheatName = 'Harness Slides Cheat Sheet.pdf';
 renderCheatSheet(join(stage, cheatName));
 copyFileSync(join(stage, cheatName), join(payload, cheatName));
 
+// No symbolic links in the zip: a folder unzipped on a shared or network drive (a VM's shared folder, a file server)
+// can fail to copy them, with "Too many levels of symbolic links". Runs before the self-check, which then proves the
+// copies work.
+flattenLinks(payload);
+
 // Self-checks on the staged payload, with nothing from this machine on PATH.
 log('self-check');
 const bare = { HOME: mkdtempSync(join(tmpdir(), 'harness-bundle-home-')), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
@@ -175,6 +180,32 @@ writeFileSync(zip + '.sha256', `${sha256(zip)}  ${basename(zip)}\n`);
 if (!options['keep-work']) rmSync(work, { recursive: true, force: true });
 log(`built ${zip} (${(statSync(zip).size / 1024 / 1024).toFixed(1)} MB)`);
 log('This zip holds internal brand assets: share it inside the company only.');
+
+// Replaces each symbolic link under root with a copy of the file it names. npm's .bin links are dropped (nothing runs
+// them), and so are links to folders inside test fixtures (gcloud's gsutil carries two). Any other link to a folder, or
+// to anything outside root, stops the build.
+function flattenLinks(root) {
+  const realRoot = realpathSync(root);
+  let copied = 0, dropped = 0;
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name), rel = path.slice(root.length + 1);
+      if (entry.isDirectory()) { walk(path); continue; }
+      if (!entry.isSymbolicLink()) continue;
+      if (/(^|\/)node_modules\/\.bin\//.test(rel)) { rmSync(path); dropped++; continue; }
+      let target;
+      try { target = realpathSync(path); } catch { fail(`${rel} is a broken link`); }
+      if (!target.startsWith(realRoot + '/')) fail(`${rel} links outside the bundle, to ${target}`);
+      if (statSync(target).isDirectory()) {
+        if (!/(^|\/)tests?\//.test(rel)) fail(`${rel} links to a folder; copy it in the build instead`);
+        rmSync(path); dropped++; continue;
+      }
+      rmSync(path); copyFileSync(target, path); chmodSync(path, statSync(target).mode & 0o7777); copied++;
+    }
+  };
+  walk(root);
+  log(`symbolic links: ${copied} replaced by copies, ${dropped} dropped`);
+}
 
 function relocatePoppler(target) {
   const formula = pins.POPPLER_FORMULA;

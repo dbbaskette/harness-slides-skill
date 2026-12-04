@@ -12,7 +12,8 @@ in it, outside the company.
 You do not need Homebrew, Git or any other install.
 
 Install
-  1. Open Terminal and go to this folder, e.g.:  cd ~/Downloads/@FOLDER@
+  1. Unzip on this Mac's own disk, e.g. Downloads, not a shared or network folder.
+     Open Terminal and go to this folder, e.g.:  cd ~/Downloads/@FOLDER@
   2. Run:  ./install.sh
      (if macOS refuses to run it, use:  bash install.sh)
   3. At the end your browser opens to sign in to Google, so Harness Slides can create Google
