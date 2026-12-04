@@ -179,7 +179,7 @@ old_slides_items() {
 trash_old() {
   local item="$1" name
   if [ -L "$item" ]; then rm -f "$item"; say "  removed the link $item"; return; fi
-  name="$(basename "$item") (old Harness Slides from $(basename "$(dirname "$item")"), $(date +%Y-%m-%d %H.%M.%S))"
+  name="${item#"$HOME"/}"; name="old Harness Slides - ${name//\//_} - $(date '+%Y-%m-%d %H.%M.%S')"
   if mkdir -p "$HOME/.Trash" 2>/dev/null && mv "$item" "$HOME/.Trash/$name" 2>/dev/null; then say "  moved $item to the Trash"
   else rm -rf "$item"; say "  deleted $item (the Trash could not be written)"; fi
 }
