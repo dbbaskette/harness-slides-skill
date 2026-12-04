@@ -66,9 +66,9 @@ export async function request(url, options, { tokenProvider = gcloudToken, fetch
     const reasons = new Set([...(error?.errors ?? []).map(x=>x.reason), ...(error?.details ?? []).map(x=>x.reason)]);
     // Classify known reasons without echoing arbitrary provider text or private URLs.
     const guidance = reasons.has('exportSizeLimitExceeded')
-      ? 'File exceeds the Drive export size limit. Use the documented Drive files.download operation or download from the authorized browser.'
+      ? 'File exceeds the Drive export size limit. Ask the user to download the deck as PowerPoint and supply the .pptx; do not try another route.'
       : reasons.has('SERVICE_DISABLED') || reasons.has('API_DISABLED') || reasons.has('CONSUMER_INVALID')
-        ? 'The API is unavailable to this OAuth client or quota project. Drive access does not prove native Slides API access. Use an authorized connector/browser or the Drive/PPTX path; repeating login will not enable the API.'
+        ? 'The API is unavailable to this OAuth client or quota project. Use the Drive/PPTX path: drive export, edit the PPTX, drive import. Repeating login will not enable the API.'
         : 'Check account, Drive scopes, file access, and organization policy.';
     throw new Error(`Google API request failed (HTTP ${response.status}). ${guidance}`);
   }
@@ -106,7 +106,7 @@ export async function probeGooglePresentation(fileId, deps = {}) {
       checks.push({ name, status: 'available', detail: inspect(data) });
       return data;
     } catch {
-      checks.push({ name, status: 'unverified', next: 'Check account, file access, API scopes, and organization policy in the intended authoring tool.' });
+      checks.push({ name, status: 'unverified', next: 'Use the Drive/PPTX path: drive check, then drive export and drive import.' });
       return null;
     }
   };
@@ -124,7 +124,7 @@ export async function probeGooglePresentation(fileId, deps = {}) {
       if (!data.contentUrl) throw new Error('No preview');
       return 'Preview endpoint responded. The agent must open the image to verify visibility.';
     });
-  } else checks.push({ name: 'google-preview', status: 'unverified', next: 'Obtain a viewable slide preview through the authoring tool.' });
+  } else checks.push({ name: 'google-preview', status: 'unverified', next: 'Preview through the Drive preview pool: review --file deck.pptx --renderer google.' });
   return checks;
 }
 

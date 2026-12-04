@@ -37,8 +37,8 @@ redesign retains the scene's text and slide order. Native builds remain drafts.
 
 The server binds to 127.0.0.1, uses a random workspace URL, checks Host and Origin,
 and accepts bounded JSON operations. It does not expose arbitrary file reads or
-shell execution. Google apply/upload remains an explicit CLI operation within
-authorized scope. The browser's previews approximate native metrics; charts show
+shell execution. Google delivery remains an explicit `drive import` within
+authorized scope. The studio's previews approximate native metrics; charts show
 their data contract until target rendering is available.
 
 Builds also write quality reports. Compiled workspaces pin the design report

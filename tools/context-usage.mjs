@@ -46,7 +46,7 @@ export async function measureContext() {
     newPptxNative: path([...design, 'references/templates.md', 'references/native-critique.md', review]),
     newGoogleNative: path([...design, 'references/templates.md', google, 'references/native-critique.md', review]),
     newPptxScene: path([...design, 'references/authoring-pptx.md', review], ['sceneContract']),
-    newGoogleScene: path([...design, 'references/authoring-google.md', google, review], ['sceneContract']),
+    newGoogleScene: path([...design, google, review], ['sceneContract']),
     composedDeck: path([...creative,'references/draft.md','references/compositions.md',deliver,'references/gallery.md'],['outlineContract','composeContract']),
     draftOnly: path([...entry,'references/design-walkthrough.md','references/draft.md'],['outlineContract']),
     parallelLead: path([...creative,'references/compositions.md','references/parallel-lead.md',deliver],['composeContract']),

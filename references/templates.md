@@ -26,6 +26,5 @@ Animations, media relations and complex layouts need native inspection; this
 library is not an in-place preservation guarantee. Unused native source parts
 may remain, so use sanitized templates. Inspect and render output.
 
-For Google, use full snapshots, scoped operations and `requiredRevisionId`.
-Read back native objects and verify unselected content after a write. Refresh on
-conflicts. Do not automatically retry an uncertain write or create duplicates.
+For Google, export the deck to PPTX, reuse its slides here and import the result
+as a new file through [Google Drive](google-slides.md).

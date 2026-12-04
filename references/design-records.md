@@ -47,13 +47,12 @@ survive local changes; changed slides and changed order/title invalidate the rel
 approval. Feedback persists. Silence never advances a state. Existing saved tasks
 retain their recorded contract; do not retrofit approval or relabel prior reviews.
 
-Pass `--design-project CONTENT` to schema-2 `deck compile`, creative `workspace init`,
-`pptx render` and `google compile`. Workspaces retain that binding and reject a changed
+Pass `--design-project CONTENT` to schema-2 `deck compile`, creative `workspace init`
+and `pptx render`. Workspaces retain that binding and reject a changed
 approved plan. For generated art pass it plus `--slide APPROVED_SLIDE_ID` to
 `images generate`. The image checkpoint permits only the selected approved artwork;
-provider use still needs existing authorization. Direct connector writes cannot be
-intercepted by this runtime: run `design check` before construction and honor its
-pending state rather than bypassing it.
+provider use still needs existing authorization. Run `design check` before
+construction and honor its pending state rather than bypassing it.
 
 ## After rendering
 

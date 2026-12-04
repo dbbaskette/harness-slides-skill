@@ -6,7 +6,7 @@ it in [checkpoint records](design-records.md).
 
 | Need | Method |
 | --- | --- |
-| A chart linked to Google Sheets | [Typed components](content-components.md) |
+| A deck already built with typed components | [Typed components](content-components.md) |
 | A template's own rich slide, reused or adapted | [Template reuse](templates.md); no contract needed |
 | Anything else, or an unbranded deck | An AI-owned scene, below |
 
@@ -26,9 +26,9 @@ node scripts/harness-slides.mjs scene validate --file scene.json
 
 Assign actual source IDs to material claims/sections. Pass their JSON list with
 `--required`; coverage catches omitted material but does not prove factual truth.
-Mark illustrative data and proposed ideas. Load only the selected format:
-[Google scene authoring](authoring-google.md) or
-[PowerPoint scene authoring](authoring-pptx.md). Inspect HTML during composition,
+Mark illustrative data and proposed ideas. Build it with
+[PowerPoint scene authoring](authoring-pptx.md); a Google deck imports that PPTX
+through [Google Drive](google-slides.md). Inspect HTML during composition,
 then follow [native review](review.md) before delivery.
 
 For a starting pattern, query one for the slide's relationship, for example

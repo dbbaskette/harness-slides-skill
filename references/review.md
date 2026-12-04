@@ -30,20 +30,16 @@ reused only with matching renderer/font signatures and verified image hashes.
 node scripts/harness-slides.mjs review --file deck-work/versions/v000001/build/deck.pptx --output deck-work/versions/v000001/build/review
 ```
 
-For Google, prepare actual native previews or use a connector's full native
-preview manifest. Do not substitute scene HTML. A manifest needs presentationId,
-revision, renderer, expectedSlideCount and all slides `{id,title,hidden,image}`.
-The thumbnail command covers every API-visible slide; verify skipped/hidden
-status in the editor when relevant.
+For Google, render the PPTX through the Drive preview pool; do not substitute
+scene HTML. It shows what Google Slides makes of the import:
 
 ```sh
-node scripts/harness-slides.mjs google previews --file-id ID --output ./native-previews
-node scripts/harness-slides.mjs review --previews ./native-previews/native-previews.json --output ./review
+node scripts/harness-slides.mjs review --file deck.pptx --renderer google --output ./review
 ```
 
 Keep text selectable, diagrams as editable shapes/connectors/labels, and tables
 as native cells. Embed PowerPoint chart data; retain required formulas/links.
-Google charts need accessible backing Sheets. In a disposable copy, change a
+For Google, check each chart in the Google preview. In a disposable copy, change a
 title, move/relabel a diagram node, edit a table cell and change a chart value
 for the object types present. If verification is only structural or objects stay
 flattened, disclose the limitation; do not claim full editability.
@@ -64,8 +60,8 @@ node scripts/harness-slides.mjs review --output ./review --mark 1,2 --revision H
 
 Use `--status unresolved` for remaining defects. Any deck/revision change clears
 final coverage. Do not mark unseen slides as reviewed. Workspace status stays a
-draft until its current artifact is reviewed; Google delivery also requires a
-fresh native revision check. HTML previews and structural PASS are not visual QA.
+draft until its current artifact is reviewed; Google delivery also requires
+reviewing the imported deck's Google preview. HTML previews and structural PASS are not visual QA.
 
 Use `workspace repair --project DIR --slide ID` for a compact repair packet,
 including only the selected slide, findings and expected scene digest. After a
