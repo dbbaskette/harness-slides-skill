@@ -9,6 +9,7 @@ build branded decks and restyle existing Google Slides decks or Docs in a brand.
 INTERNAL: this zip contains internal company brand assets. Do not share it, or anything
 in it, outside the company.
 
+Needs an Apple Silicon Mac with macOS 15 (Sequoia) or later.
 You do not need Homebrew, Git or any other install.
 
 Install

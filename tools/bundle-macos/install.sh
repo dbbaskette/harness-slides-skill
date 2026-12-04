@@ -44,6 +44,11 @@ arch="$(uname -m)"
 if [ "$arch" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
   die "This bundle is for Apple Silicon (arm64) Macs only; this Mac reports $arch."
 fi
+# The bundled tools are built for macOS 15 or later (MIN_MACOS in build.mjs). Uninstalling works on any version.
+macos="$(sw_vers -productVersion 2>/dev/null || echo 0)"
+if [ "$uninstall" != 1 ] && [ "${macos%%.*}" -lt 15 ] 2>/dev/null; then
+  die "This bundle needs macOS 15 (Sequoia) or later; this Mac has macOS $macos. Update macOS in System Settings > General > Software Update, then run ./install.sh again."
+fi
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "HOME is not set to a folder."
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"

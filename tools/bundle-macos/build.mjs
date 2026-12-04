@@ -1,19 +1,21 @@
 #!/usr/bin/env node
 // Builds dist/harness-slides-macos-arm64-<version>.zip: Harness Slides plus Node, Python, Google Cloud CLI and Poppler,
-// for Apple Silicon Macs. Maintainer-run, on an Apple Silicon Mac with Homebrew poppler installed. See README.md here.
+// for Apple Silicon Macs running macOS 15 or later. Maintainer-run, on an Apple Silicon Mac. See README.md here.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, readdirSync, realpathSync, copyFileSync, chmodSync, statSync, lstatSync, mkdtempSync, cpSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync, readdirSync, realpathSync, copyFileSync, chmodSync, statSync, lstatSync, mkdtempSync, cpSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { tmpdir, homedir } from 'node:os';
 
 const here = dirname(fileURLToPath(import.meta.url)), repo = resolve(here, '../..');
-const { values: options } = parseArgs({ options: { out: { type: 'string' }, cache: { type: 'string' }, 'keep-work': { type: 'boolean' }, 'harness-brand': { type: 'string' }, 'brand-data': { type: 'string' }, help: { type: 'boolean' } } });
+const { values: options } = parseArgs({ options: { out: { type: 'string' }, cache: { type: 'string' }, 'keep-work': { type: 'boolean' }, 'harness-brand': { type: 'string' }, 'brand-data': { type: 'string' }, 'update-poppler': { type: 'boolean' }, help: { type: 'boolean' } } });
 if (options.help) {
-  console.log(`Usage: node tools/bundle-macos/build.mjs [--out DIR] [--cache DIR] [--keep-work] [--harness-brand DIR] [--brand-data DIR]
+  console.log(`Usage: node tools/bundle-macos/build.mjs [--out DIR] [--cache DIR] [--keep-work] [--harness-brand DIR] [--brand-data DIR] [--update-poppler]
 Builds the Apple Silicon macOS zip from the committed HEAD. Default output: dist/.
+Poppler comes from the Homebrew bottles pinned in poppler-bottles.json, built for macOS 15; --update-poppler
+re-pins them to Homebrew's current versions (commit the file, then build again).
 The zip carries Harness Slides, Harness Brand (--harness-brand, default: the installed
 ~/Library/Application Support/Harness Brand/current), the brand packs of --brand-data (default: the folder
 \`harness-brand data\` reports), the Python wheels its rebranding needs and the bundled tools.
@@ -21,6 +23,8 @@ It holds internal brand assets: do not share it outside the company.`);
   process.exit(0);
 }
 const out = resolve(options.out ?? join(repo, 'dist')), cache = resolve(options.cache ?? join(out, '.cache'));
+// The oldest macOS the zip supports. install.sh checks the same version; poppler-bottles.json pins bottles built for it.
+const MIN_MACOS = '15.0';
 const log = message => console.log(`[bundle] ${message}`);
 const fail = message => { console.error(`[bundle] ERROR: ${message}`); process.exit(1); };
 const run = (command, args, opts = {}) => execFileSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], ...opts });
@@ -30,7 +34,7 @@ if (process.platform !== 'darwin' || process.arch !== 'arm64') fail('Build on an
 
 // Pins.
 const pins = Object.fromEntries(readFileSync(join(here, 'versions.env'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).map(line => { const at = line.indexOf('='); return [line.slice(0, at), line.slice(at + 1)]; }));
-for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'POPPLER_FORMULA', 'POPPLER_VERSION', 'LIBREOFFICE_VERSION', 'LIBREOFFICE_URL', 'LIBREOFFICE_SHA256', 'LIBREOFFICE_SIZE_MB']) if (!pins[key]) fail(`versions.env is missing ${key}`);
+for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'LIBREOFFICE_VERSION', 'LIBREOFFICE_URL', 'LIBREOFFICE_SHA256', 'LIBREOFFICE_SIZE_MB']) if (!pins[key]) fail(`versions.env is missing ${key}`);
 if (!/^https:\/\/download\.documentfoundation\.org\/.+\.dmg$/.test(pins.LIBREOFFICE_URL) || !/^[0-9a-f]{64}$/.test(pins.LIBREOFFICE_SHA256) || !/^\d+$/.test(pins.LIBREOFFICE_SIZE_MB)) fail('versions.env: LIBREOFFICE_URL must be a .dmg on download.documentfoundation.org, LIBREOFFICE_SHA256 a sha256 and LIBREOFFICE_SIZE_MB a number.');
 
 // The zip is built from the committed tree, so it matches the revision it records.
@@ -137,7 +141,7 @@ const noticeText = ['# Third-party notices', '', `Harness Slides ${version} for 
 writeFileSync(join(payload, 'THIRD_PARTY_NOTICES.md'), noticeText);
 writeFileSync(join(stage, 'THIRD_PARTY_NOTICES.md'), noticeText);
 
-writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files, libreoffice: { version: pins.LIBREOFFICE_VERSION, url: pins.LIBREOFFICE_URL, sha256: pins.LIBREOFFICE_SHA256, sizeMB: Number(pins.LIBREOFFICE_SIZE_MB), note: 'Not in the zip: install.sh offers to download it' }, ...brandBundle.manifest }, null, 2) + '\n');
+writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ schema: 1, name: 'harness-slides-macos-bundle', version, commit, builtAt, arch: 'arm64', node: pins.NODE_VERSION, python: pins.PYTHON_VERSION, gcloud: pins.GCLOUD_VERSION, poppler: poppler.version, popplerFiles: poppler.files, popplerBottles: poppler.bottles, libreoffice: { version: pins.LIBREOFFICE_VERSION, url: pins.LIBREOFFICE_URL, sha256: pins.LIBREOFFICE_SHA256, sizeMB: Number(pins.LIBREOFFICE_SIZE_MB), note: 'Not in the zip: install.sh offers to download it' }, ...brandBundle.manifest }, null, 2) + '\n');
 for (const script of ['install.sh', 'uninstall.sh']) { copyFileSync(join(here, script), join(stage, script)); chmodSync(join(stage, script), 0o755); }
 writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@FOLDER@', name).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')).replaceAll('@BRAND_NAMES@', brandSource.brands.map(b => b.name).join(', ')));
 
@@ -151,6 +155,8 @@ copyFileSync(join(stage, cheatName), join(payload, cheatName));
 // can fail to copy them, with "Too many levels of symbolic links". Runs before the self-check, which then proves the
 // copies work.
 flattenLinks(payload);
+// Every binary and library in the zip runs on the oldest macOS the bundle supports.
+checkMinMacOS(payload, MIN_MACOS);
 
 // Self-checks on the staged payload, with nothing from this machine on PATH.
 log('self-check');
@@ -161,7 +167,7 @@ for (const [tool, args] of [['node', ['--version']], ['python3', ['--version']],
   log(`  ${tool}: ${(result.stdout.trim() || result.stderr.trim()).split('\n')[0]}`);
 }
 for (const file of [...readdirSync(join(vendor, 'poppler', 'bin')).map(f => join(vendor, 'poppler', 'bin', f)), ...readdirSync(join(vendor, 'poppler', 'lib')).map(f => join(vendor, 'poppler', 'lib', f))]) {
-  if (/\/opt\/homebrew|\/usr\/local/.test(run('otool', ['-L', file]) + run('otool', ['-l', file]).split('\n').filter(line => line.includes(' path ')).join('\n'))) fail(`${basename(file)} still refers to Homebrew`);
+  if (/\/opt\/homebrew|\/usr\/local|@@HOMEBREW/.test(run('otool', ['-L', file]) + run('otool', ['-l', file]).split('\n').filter(line => line.includes(' path ')).join('\n'))) fail(`${basename(file)} still refers to Homebrew`);
 }
 const project = mkdtempSync(join(tmpdir(), 'harness-bundle-project-'));
 // Both ways in: the installed SKILL.md names the folder; Harness Brand passes only a project.
@@ -180,6 +186,32 @@ writeFileSync(zip + '.sha256', `${sha256(zip)}  ${basename(zip)}\n`);
 if (!options['keep-work']) rmSync(work, { recursive: true, force: true });
 log(`built ${zip} (${(statSync(zip).size / 1024 / 1024).toFixed(1)} MB)`);
 log('This zip holds internal brand assets: share it inside the company only.');
+
+// Fails the build if any Mach-O file under root needs a newer macOS than floor (its LC_BUILD_VERSION minos, or the
+// older LC_VERSION_MIN_MACOSX), so a library built for the build Mac's own macOS cannot slip into the zip.
+function checkMinMacOS(root, floor) {
+  const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0); } return false; };
+  const magic = file => { const fd = openSync(file, 'r'), buf = Buffer.alloc(4); try { readSync(fd, buf, 0, 4, 0); } finally { closeSync(fd); } return buf.toString('hex'); };
+  let checked = 0; const tooNew = [];
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) { walk(path); continue; }
+      if (!entry.isFile() || statSync(path).size < 4096) continue;
+      const kind = magic(path); if (kind !== 'cffaedfe' && kind !== 'cafebabe') continue;
+      let out; try { out = run('otool', ['-l', path]); } catch { continue; }
+      // Per load command: LC_BUILD_VERSION gives minos (its tool entries also print a "version"), LC_VERSION_MIN_MACOSX gives version.
+      const versions = out.split(/^Load command \d+$/m).map(block => (/cmd LC_BUILD_VERSION\b/.test(block) ? /^\s*minos (\d+(?:\.\d+)*)$/m : /cmd LC_VERSION_MIN_MACOSX\b/.test(block) ? /^\s*version (\d+(?:\.\d+)*)$/m : null)?.exec(block)?.[1]).filter(Boolean);
+      if (!versions.length) continue;
+      checked++;
+      const highest = versions.reduce((a, b) => (newer(b, a) ? b : a));
+      if (newer(highest, floor)) tooNew.push(`${path.slice(root.length + 1)} (${highest})`);
+    }
+  };
+  walk(root);
+  if (tooNew.length) fail(`${tooNew.length} file(s) need a macOS newer than ${floor}: ${tooNew.slice(0, 8).join(', ')}${tooNew.length > 8 ? ', ...' : ''}`);
+  log(`macOS ${floor} or later: ${checked} binaries and libraries checked`);
+}
 
 // Replaces each symbolic link under root with a copy of the file it names. npm's .bin links are dropped (nothing runs
 // them), and so are links to folders inside test fixtures (gcloud's gsutil carries two). Any other link to a folder, or
@@ -207,12 +239,45 @@ function flattenLinks(root) {
   log(`symbolic links: ${copied} replaced by copies, ${dropped} dropped`);
 }
 
+// Poppler and every library it loads, from Homebrew's bottles for macOS 15 (arm64_sequoia), pinned with their sha256 in
+// poppler-bottles.json. Bottles carry @@HOMEBREW_PREFIX@@ and @@HOMEBREW_CELLAR@@ placeholders in their load paths;
+// each one is resolved to the bottle it names, which is fetched on first use. The build Mac's own Homebrew is not used:
+// its poppler is built for the build Mac's macOS and need not run on an older one.
 function relocatePoppler(target) {
-  const formula = pins.POPPLER_FORMULA;
-  let prefix;
-  try { prefix = run('brew', ['--prefix', formula], { env: { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_ANALYTICS: '1' } }).trim(); } catch { fail(`Homebrew ${formula} is required: brew install ${formula}`); }
-  const pinned = realpathSync(prefix).split('/').pop();
-  if (pinned !== pins.POPPLER_VERSION) fail(`Homebrew has ${formula} ${pinned}, but versions.env pins POPPLER_VERSION=${pins.POPPLER_VERSION}. Install the pinned version, or set POPPLER_VERSION=${pinned} in tools/bundle-macos/versions.env after checking the new release, then rebuild.`);
+  const formula = 'poppler', lockFile = join(here, 'poppler-bottles.json'), updating = Boolean(options['update-poppler']);
+  const lock = existsSync(lockFile) ? JSON.parse(readFileSync(lockFile, 'utf8')) : { schema: 1, tag: 'arm64_sequoia', minMacOS: '15.0', formulae: {} };
+  if (lock.schema !== 1 || lock.tag !== 'arm64_sequoia') fail(`${basename(lockFile)}: expected schema 1 and tag arm64_sequoia`);
+  const used = {}, cellar = join(work, 'bottles', 'Cellar'); mkdirSync(cellar, { recursive: true });
+  const pinFor = name => {
+    if (!updating) { const pin = lock.formulae[name]; if (!pin) fail(`${basename(lockFile)} has no bottle for ${name}; run the build with --update-poppler, commit the file and build again.`); return pin; }
+    const meta = JSON.parse(run('curl', ['-fsSL', '--retry', '3', `https://formulae.brew.sh/api/formula/${encodeURIComponent(name)}.json`]));
+    const file = meta.bottle?.stable?.files?.[lock.tag] ?? meta.bottle?.stable?.files?.all;
+    if (!file) fail(`Homebrew has no ${lock.tag} bottle for ${name}`);
+    const version = meta.versions.stable + (meta.revision ? `_${meta.revision}` : '');
+    return { version, url: file.url, sha256: file.sha256, license: meta.license ?? null, source: meta.urls?.stable?.url ?? null, homepage: meta.homepage ?? null };
+  };
+  // Fetches, checks and unpacks a bottle into the work Cellar; returns its folder (<Cellar>/<name>/<version>).
+  const bottle = name => {
+    if (used[name]) return join(cellar, name, used[name].version);
+    const pin = pinFor(name), file = join(cache, 'bottles', `${name}-${pin.version}.${lock.tag}.bottle.tar.gz`);
+    if (!/^[0-9a-f]{64}$/.test(pin.sha256 ?? '') || !/^https:\/\/ghcr\.io\/v2\/homebrew\/core\//.test(pin.url ?? '')) fail(`${basename(lockFile)}: bad pin for ${name}`);
+    if (!existsSync(file)) {
+      mkdirSync(dirname(file), { recursive: true }); log(`download bottle ${name} ${pin.version} (${lock.tag})`);
+      run('curl', ['-fL', '--retry', '3', '--silent', '--show-error', '-H', 'Authorization: Bearer QQ==', '-o', file + '.part', pin.url], { stdio: ['ignore', 'inherit', 'inherit'] });
+      renameSync(file + '.part', file);
+    }
+    if (sha256(file) !== pin.sha256) { rmSync(file); fail(`sha256 mismatch for the ${name} bottle (cached copy removed)`); }
+    run('tar', ['-xzf', file, '-C', cellar]);
+    if (!existsSync(join(cellar, name, pin.version))) fail(`the ${name} bottle does not unpack to ${name}/${pin.version}`);
+    used[name] = pin;
+    return join(cellar, name, pin.version);
+  };
+  // A load path or rpath as the bottle wrote it, with Homebrew's placeholders pointing into the work Cellar.
+  const unplace = path => path
+    .replace(/^@@HOMEBREW_PREFIX@@\/opt\/([^/]+)/, (_, name) => bottle(name))
+    .replace(/^@@HOMEBREW_CELLAR@@\/([^/]+)\/[^/]+/, (_, name) => bottle(name))
+    .replace(/^@@HOMEBREW_PREFIX@@\/lib\//, () => fail(`a load path under @@HOMEBREW_PREFIX@@/lib (${path}) names no formula`));
+  const prefix = bottle(formula);
   const cellarOf = file => { const match = /\/Cellar\/([^/]+)\/([^/]+)\//.exec(file); return match ? { formula: match[1], version: match[2], root: file.slice(0, match.index) + `/Cellar/${match[1]}/${match[2]}` } : null; };
   const binDir = join(target, 'bin'), libDir = join(target, 'lib'); mkdirSync(binDir, { recursive: true }); mkdirSync(libDir, { recursive: true });
   const system = ref => ref.startsWith('/usr/lib/') || ref.startsWith('/System/');
@@ -229,7 +294,7 @@ function relocatePoppler(target) {
   const jobs = [];
   while (queue.length) {
     const item = queue.shift(), loaderDir = dirname(item.source), exeDir = dirname(item.exe), self = ownId(item.source);
-    const searched = [...rpaths(item.source), ...rpaths(item.exe)].map(r => r.replace('@loader_path', loaderDir).replace('@executable_path', exeDir));
+    const searched = [...rpaths(item.source), ...rpaths(item.exe)].map(r => unplace(r).replace('@loader_path', loaderDir).replace('@executable_path', exeDir));
     const changes = [];
     for (const ref of loads(item.source)) {
       if (ref === self || system(ref)) continue;
@@ -237,7 +302,7 @@ function relocatePoppler(target) {
       if (ref.startsWith('@loader_path/')) resolved = join(loaderDir, ref.slice(13));
       else if (ref.startsWith('@executable_path/')) resolved = join(exeDir, ref.slice(17));
       else if (ref.startsWith('@rpath/')) resolved = searched.map(r => join(r, ref.slice(7))).find(existsSync);
-      else resolved = ref;
+      else resolved = unplace(ref);
       if (!resolved || !existsSync(resolved)) fail(`cannot resolve ${ref} for ${basename(item.source)}`);
       const real = realpathSync(resolved), lib = basename(ref);
       if (libs.has(lib) && libs.get(lib) !== real) fail(`two different libraries named ${lib}`);
@@ -256,34 +321,24 @@ function relocatePoppler(target) {
     if (args.length) run('install_name_tool', [...args, job.dest]);
     run('codesign', ['-f', '-s', '-', job.dest]);
     if (!job.isLib) chmodSync(job.dest, 0o755); else chmodSync(job.dest, 0o644);
-    const cellar = cellarOf(job.source); if (cellar && !formulas.has(cellar.formula)) formulas.set(cellar.formula, cellar);
+    const from = cellarOf(job.source); if (from && !formulas.has(from.formula)) formulas.set(from.formula, from);
   }
-  log(`poppler: ${jobs.length - 2} libraries from ${formulas.size} Homebrew formulae`);
+  log(`poppler: ${jobs.length - 2} libraries from ${formulas.size} Homebrew bottles (${lock.tag})`);
   // What was shipped, after relocation and signing: bin/<tool> and lib/<dylib> with their sha256.
   const files = Object.fromEntries(jobs.map(job => [job.dest.slice(target.length + 1), sha256(job.dest)]).sort(([a], [b]) => a.localeCompare(b)));
   // Fontconfig would look for its configuration under Homebrew; the wrappers point it here instead.
   mkdirSync(join(target, 'etc', 'fonts'), { recursive: true });
   writeFileSync(join(target, 'etc', 'fonts', 'fonts.conf'), `<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<!-- Harness Slides bundle: macOS font folders for Poppler's font substitution. -->\n<fontconfig>\n  <dir>/System/Library/Fonts</dir>\n  <dir>/Library/Fonts</dir>\n  <dir>~/Library/Fonts</dir>\n  <cachedir>~/Library/Caches/Harness Slides Bundle/fontconfig</cachedir>\n</fontconfig>\n`);
-  // brew may print the data and still exit non-zero when it cannot refresh its API cache; the printed data is what is used.
-  const brewEnv = { ...process.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_ANALYTICS: '1', HOMEBREW_NO_ENV_HINTS: '1' };
-  let info = [];
-  try { info = JSON.parse(run('brew', ['info', '--json=v2', '--formula', ...formulas.keys()], { env: brewEnv })).formulae; }
-  catch (error) { try { info = JSON.parse(error.stdout).formulae; } catch { log('WARNING: brew info gave no formula data; notices link to formulae.brew.sh instead'); } }
-  const notices = [...formulas.values()].sort((a, b) => (a.formula === formula ? -1 : b.formula === formula ? 1 : a.formula.localeCompare(b.formula))).map(cellar => {
-    const meta = info.find(f => f.name === cellar.formula || f.full_name === cellar.formula) ?? {};
-    const files = readdirSync(cellar.root).filter(file => /^(copying|licen[cs]e|copyright|notice|lgpl|gpl|mpl|cpl)/i.test(file) && statSync(join(cellar.root, file)).isFile()).map(file => join(cellar.root, file));
-    return { formula: cellar.formula, component: cellar.formula === formula ? 'Poppler (pdftoppm, pdfinfo)' : `${cellar.formula} (library used by Poppler)`, version: cellar.version, license: meta.license ?? 'see source', source: sourceFor(meta, cellar), files };
+  // Notices name each bottle's upstream source as Homebrew recorded it in the pin.
+  const notices = [...formulas.values()].sort((a, b) => (a.formula === formula ? -1 : b.formula === formula ? 1 : a.formula.localeCompare(b.formula))).map(from => {
+    const pin = used[from.formula] ?? {};
+    const files = readdirSync(from.root).filter(file => /^(copying|licen[cs]e|copyright|notice|lgpl|gpl|mpl|cpl)/i.test(file) && statSync(join(from.root, file)).isFile()).map(file => join(from.root, file));
+    return { formula: from.formula, component: from.formula === formula ? 'Poppler (pdftoppm, pdfinfo)' : `${from.formula} (library used by Poppler)`, version: from.version, license: pin.license ?? 'see source', source: pin.source ?? pin.homepage ?? `https://formulae.brew.sh/formula/${from.formula}`, files };
   });
-  return { version: formulas.get(formula)?.version ?? 'unknown', notices, files };
-}
-// Homebrew describes its current formula, which can be newer than the build installed here. Then the archive URL is
-// rewritten to the installed version (also in underscore form, as NSS writes it) and labeled as derived.
-function sourceFor(meta, cellar) {
-  const url = meta.urls?.stable?.url, current = meta.versions?.stable, installed = cellar.version.replace(/_\d+$/, '');
-  if (!url || !current) return `https://formulae.brew.sh/formula/${cellar.formula}`;
-  if (current === installed) return url;
-  const derived = url.split(current).join(installed).split(current.replaceAll('.', '_')).join(installed.replaceAll('.', '_'));
-  return `${derived} (derived from Homebrew's formula for ${current}; project home: ${meta.homepage ?? 'see formulae.brew.sh'})`;
+  // Pins only what this build used: the formulas whose bottles supplied a shipped file.
+  const pinned = Object.fromEntries([...formulas.keys()].sort().map(name => [name, used[name]]));
+  if (updating) { writeFileSync(lockFile, JSON.stringify({ ...lock, formulae: pinned }, null, 2) + '\n'); log(`wrote ${basename(lockFile)}: ${Object.keys(pinned).length} bottles; commit it and build again`); }
+  return { version: formulas.get(formula)?.version ?? 'unknown', notices, files, bottles: { tag: lock.tag, minMacOS: lock.minMacOS, formulae: Object.fromEntries(Object.entries(pinned).map(([name, pin]) => [name, { version: pin.version, sha256: pin.sha256 }])) } };
 }
 
 // The Harness Brand release and brands folder to bundle: --harness-brand (default: the installed one) and --brand-data
