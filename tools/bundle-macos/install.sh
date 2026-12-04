@@ -148,6 +148,42 @@ link_state() {
   else echo none; fi
 }
 
+# An earlier Harness Slides that this bundle replaces: the repository installer's shared runtime, and harness-slides
+# skill entries that link into it or are copied harness-slides skill folders, in any agent's skills folder. They hold
+# only installed program files (previews, the Drive preview pool and image settings live elsewhere and are kept).
+old_shared="$parent/Harness Slides"
+old_skill_dirs="$HOME/.claude/skills
+$HOME/.agents/skills
+$HOME/.cursor/skills
+$codex_home/skills"
+is_old_slides() {
+  local item="$1" target
+  if [ -L "$item" ]; then
+    target="$(readlink "$item")"
+    case "$target" in "$old_shared"|"$old_shared"/*) return 0 ;; esac
+    return 1
+  fi
+  [ -d "$item" ] && [ -f "$item/SKILL.md" ] && grep -q '^name: *harness-slides *$' "$item/SKILL.md"
+}
+# Newline-separated, so an empty list is safe under set -u in macOS's bash 3.2.
+old_slides_items() {
+  local dir
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    if is_old_slides "$dir/harness-slides"; then printf '%s\n' "$dir/harness-slides"; fi
+  done <<< "$old_skill_dirs"
+  if [ -e "$old_shared" ] || [ -L "$old_shared" ]; then printf '%s\n' "$old_shared"; fi
+}
+# Moves one item to the Trash under a name that says where it came from; links are just removed (they hold nothing).
+# If the Trash cannot be written, the item is deleted: it holds only installed program files.
+trash_old() {
+  local item="$1" name
+  if [ -L "$item" ]; then rm -f "$item"; say "  removed the link $item"; return; fi
+  name="$(basename "$item") (old Harness Slides from $(basename "$(dirname "$item")"), $(date +%Y-%m-%d %H.%M.%S))"
+  if mkdir -p "$HOME/.Trash" 2>/dev/null && mv "$item" "$HOME/.Trash/$name" 2>/dev/null; then say "  moved $item to the Trash"
+  else rm -rf "$item"; say "  deleted $item (the Trash could not be written)"; fi
+}
+
 # What uninstall did, for the summary at the end.
 summary_removed="" summary_restored="" summary_left=""
 removed() { say "Removed $1"; summary_removed="$summary_removed
@@ -343,6 +379,7 @@ say "Harness Slides $version for macOS (Apple Silicon)"
 replace_link=0
 case "$(link_state)" in
   other)
+    if is_old_slides "$link"; then replace_link=1; else
     if [ -L "$link" ]; then what="a link to $(readlink "$link")"; else what="a folder or file that is not this bundle"; fi
     say ""
     say "Claude Code already has a harness-slides skill at $link: $what."
@@ -352,13 +389,23 @@ case "$(link_state)" in
       printf 'Replace it? [y/N] '; read -r answer || answer=
       case "$answer" in y|Y|yes|YES) replace_link=1 ;; *) die "Left the existing skill in place; nothing was installed. Re-run with --force to replace it." ;; esac
     else die "Left the existing skill in place; nothing was installed. Re-run in Terminal to answer, or with --force."
+    fi
     fi ;;
 esac
+old_items="$(old_slides_items)"
+if [ -n "$old_items" ]; then
+  say ""
+  say "Found an earlier Harness Slides install. This bundle replaces it, so these go to the Trash once the bundle is"
+  say "copied (your decks, previews and Google sign-in are kept):"
+  printf '%s\n' "$old_items" | sed 's/^/  - /'
+fi
 # Where the skill link led before the bundle, put back on uninstall (a reinstall keeps what the first install found).
 slides_before=""
 case "$(link_state)" in
-  other) if [ -L "$link" ]; then slides_before="$(readlink "$link")"; fi ;;
-  bundle) slides_before="$(state_get slides_link_before)" ;;
+  other) if [ -L "$link" ] && ! is_old_slides "$link"; then slides_before="$(readlink "$link")"; fi ;;
+  bundle) slides_before="$(state_get slides_link_before)"
+    # A link into the earlier install's runtime has nothing to lead back to once that runtime is in the Trash.
+    case "$slides_before" in "$old_shared"|"$old_shared"/*) slides_before="" ;; esac ;;
 esac
 
 # Harness Brand: decide before changing anything. What an earlier install of this bundle recorded is carried forward, so
@@ -502,9 +549,14 @@ write_state
 say "Installed $(sed -n 's/.*"commit": *"\([^"]\{12\}\).*/\1/p' "$dest/bundle.json" | head -1) to $dest"
 if [ -n "$old_version" ]; then say "Upgraded Harness Slides bundle $old_version → $version"; fi
 
+if [ -n "$old_items" ]; then
+  step "Removing the earlier Harness Slides install"
+  while IFS= read -r item; do if [ -n "$item" ]; then trash_old "$item"; fi; done <<< "$old_items"
+fi
+
 step "Linking into Claude Code"
 mkdir -p "$skills"
-if [ "$replace_link" = 1 ] && [ ! -L "$link" ]; then
+if [ "$replace_link" = 1 ] && [ -e "$link" ] && [ ! -L "$link" ]; then
   aside="$aside_prefix$(date +%Y%m%d%H%M%S)"
   mv "$link" "$aside"; say "Moved the existing $link aside to $aside (nothing deleted; ./uninstall.sh --restore-previous puts it back)."
 fi

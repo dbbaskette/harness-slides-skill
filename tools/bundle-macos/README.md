@@ -132,6 +132,22 @@ when `soffice` is not on PATH (setting `HARNESS_SOFFICE` and adding its folder t
 ./uninstall.sh --remove-libreoffice  # also remove a LibreOffice the install added, without asking
 ```
 
+It runs on macOS 15 or later (uninstall on any version).
+
+### An earlier Harness Slides
+
+`install.sh` replaces a Harness Slides that the repository installer set up, of any version,
+without asking: the shared runtime `~/Library/Application Support/Harness Slides` and each
+`harness-slides` entry in `~/.claude/skills`, `~/.agents/skills`, `~/.cursor/skills` and
+`$CODEX_HOME/skills` that links into it or is a copied skill folder (its `SKILL.md` says `name:
+harness-slides`). It lists them before changing anything, and once the bundle is copied it moves
+the folders to the Trash (deleting them if the Trash cannot be written: they hold only installed
+program files) and removes the links. `~/.local/share/harness-slides` (previews, the Drive preview
+pool) and `~/.harness-slides-images` are the runtime's own data and are kept. Any other
+`~/.claude/skills/harness-slides` (a link elsewhere, a development checkout) still gets the
+`Replace it?` question. Uninstall cannot put the earlier install back; reinstall it with the
+repository installer.
+
 ### LibreOffice
 
 After Harness Brand and before Google sign-in, when no `soffice` is found (PATH,
