@@ -1,8 +1,7 @@
 # Typed components
 
 Prefer [compositions](compositions.md) for new slides, charts included. Use
-these typed components for a deck already built with them, or for a chart
-linked to Google Sheets.
+these typed components for a deck already built with them.
 
 Approve [the per-slide proposal](proposal.md) first and keep it in
 [checkpoint records](design-records.md).
@@ -50,12 +49,9 @@ node scripts/harness-slides.mjs workspace init --project WORKSPACE --file NEW_DI
 node scripts/harness-slides.mjs workspace build --project WORKSPACE
 ```
 
-For Google, select real layout IDs from the **working-copy** snapshot where
-needed, then use the existing Google workspace flow. Local images need native
-insertion or an authorized public HTTPS asset; charts need a linked Sheets chart.
-Google tables use native cell padding and minimum row heights; readback checks
-content, position, widths and overflow. Diagram edges are editable lines, without
-automatic attachment when a node moves. Notes use a staged revision-controlled native batch.
+For Google, build the PPTX above and import it through
+[Google Drive](google-slides.md). Diagram edges are editable lines, without
+automatic attachment when a node moves.
 Follow [review](review.md) for target rendering and visual verification.
 
 ## Content decisions and expressive constructions
@@ -77,5 +73,5 @@ lines, not automatically attached connectors; movement requires updating them.
 An image component may include an editable `explanation`. Consider generated
 art before selecting layout, not as decoration after compilation. Resolve the
 asset request with the authorized image helper, retain its metadata path, inspect
-the pixels, and provide alt text. Keep technical labels/claims native. Google
-local assets need an authorized upload/import route; never invent a public URL.
+the pixels, and provide alt text. Keep technical labels/claims native. Never
+invent a public URL for a local asset.

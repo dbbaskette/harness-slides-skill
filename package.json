@@ -1,6 +1,6 @@
 {
   "name": "harness-slides",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Brand-neutral editable slide authoring, preservation and visual review for agent harnesses.",
   "type": "module",
   "license": "MIT",

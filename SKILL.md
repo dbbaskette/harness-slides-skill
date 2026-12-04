@@ -7,9 +7,10 @@ description: Create, redesign, edit and visually review editable Google Slides o
 
 The AI owns story and design unless supplied. A user can provide a brief, source
 documents or an existing deck; never require them to type commands or design an
-outline or JSON. Default to native Google Slides, honoring explicit PowerPoint
-requests. Branding is optional: the draft/build path supports neutral live or
-reading profiles and neutral cover, section and closing layouts.
+outline or JSON. Default to Google Slides, built as an editable PPTX and
+imported through Google Drive; honor explicit PowerPoint requests. Branding is
+optional: the draft/build path supports neutral live or reading profiles and
+neutral cover, section and closing layouts.
 
 For new creative work, follow [design](references/design.md): choose each
 slide's composition and assets from its own content and review what the visual
@@ -47,12 +48,12 @@ this engine. Apply its selected contract and assets; do not mix identities.
 | Redesign that keeps the content | [Design](references/design.md), [walkthrough](references/design-walkthrough.md) and [proposal](references/proposal.md), then [compositions](references/compositions.md) |
 | Recreate a poster, PDF or another tool's deck in a brand, keeping its look | [Intake](references/intake.md)'s Recreate freedom, then [recreating a source](references/recreate.md) and [compositions](references/compositions.md) |
 | More than about ten content slides, in a harness that runs subagents | Also [parallel build](references/parallel-lead.md), once the walkthrough is approved |
-| A deck that compositions cannot express, or a chart linked to Google Sheets | [Other methods](references/authoring.md); load only the one chosen |
-| Polish, content-preserving patch or selected-slide edit | [PPTX editing](references/editing.md) or [Google operations](references/google-slides.md), matching the destination |
-| Native Google access/operations | [Google Slides](references/google-slides.md) |
+| A deck that compositions cannot express | [Other methods](references/authoring.md); load only the one chosen |
+| Polish, content-preserving patch or selected-slide edit | [PPTX editing](references/editing.md); for a Google deck, export it first |
+| Google Drive sign-in, export, import or previews | [Google Slides](references/google-slides.md) |
 | Writing a brand add-on or choosing among templates | [Brand add-ons](references/brand-addons.md); [template reuse](references/templates.md) only for inspection/composition. A deck that only uses an exported brand contract needs neither |
 | Final rendering and verification | A composed deck: [deliver](references/compose-deliver.md). Otherwise [review](references/review.md); its first table says which checks apply |
-| Scene or composition project browser, resume and version controls | [Workspace](references/workspace.md) |
+| Scene or composition project studio, resume and version controls | [Workspace](references/workspace.md) |
 | Custom image generation or setup, supplied images or generated art a deck uses | [Images](references/images.md) |
 | Assess, add or replace meaningful icons | [Icon opportunities](references/icon-opportunities.md) |
 
@@ -71,6 +72,10 @@ implementations need not enter context to execute helpers.
 
 ## Delivery contract
 
+- Reach Google only through the gcloud token with Drive access
+  ([Google Slides](references/google-slides.md)): never the Slides API,
+  connectors or MCP tools, gws or a browser. If Drive fails, ask the user to run
+  `gcloud auth login --enable-gdrive-access --force`; try no other route.
 - Retain editable text, shapes, tables, diagram relationships and chart data.
   Do not rasterize a slide or silently discard unsupported objects.
 - Preserve content, structure, notes, links and protected artwork within the
@@ -80,5 +85,4 @@ implementations need not enter context to execute helpers.
   Work in batches of up to three slides; inspect every changed image before the next batch. Record actual findings against the exact rendered revision.
 - HTML is a composition preview, not proof of native layout fidelity. Structural
   checks do not prove visual quality. Unrendered output is an unreviewed draft.
-- Report what was verified and any remaining limitations. Offline Google status
-  cannot certify that a live deck's revision is unchanged.
+- Report what was verified and any remaining limitations.

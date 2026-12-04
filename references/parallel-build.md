@@ -25,7 +25,7 @@ until it fits, then preview your slides together and inspect every image. Name
 your weakest slide and explain its observed defect or why it passes inspection.
 Repair only observed defects, within two repair rounds total, including that
 slide. After each repair, preview the changed revision and inspect every changed
-image. Return remaining defects to the lead after that bound. Google previews
+image. Return remaining defects to the lead after that bound. Drive previews
 share the preview pool: omit `--file-id` or pass your latest `pool.receipt`; a
 refused receipt means another preview took the file, so preview again.
 

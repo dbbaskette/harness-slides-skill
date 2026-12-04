@@ -12,21 +12,21 @@ representative guidance-start response. Bootstrap activation is shown separately
 | --- | ---: |
 | Discovery metadata | 39 |
 | Installed bootstrap | 491 |
-| Bootstrap + current guidance entry | 1,703 |
-| Scoped PPTX edit + final review | 4,448 |
-| Scoped Google edit + final review | 4,464 |
-| New PPTX deck from native template + review | 8,120 |
-| New Google deck from native template + review | 9,147 |
-| Draft stage only: outline + contract | 4,844 |
-| New composed deck: draft, then build | 14,157 |
-| Parallel build, lead | 12,310 |
+| Bootstrap + current guidance entry | 1,764 |
+| Scoped PPTX edit + final review | 4,404 |
+| Scoped Google edit + final review | 3,853 |
+| New PPTX deck from native template + review | 7,966 |
+| New Google deck from native template + review | 8,374 |
+| Draft stage only: outline + contract | 4,905 |
+| New composed deck: draft, then build | 14,218 |
+| Parallel build, lead | 12,371 |
 | Parallel build, each worker | 9,579 |
-| Recreate a source: intake, build + review | 12,473 |
-| New PPTX scene + contract + review | 7,304 |
-| New Google scene + contract + review | 8,443 |
-| Content-led PPTX + selected component + review | 9,318 |
-| Font screening + structured critique + review | 4,338 |
-| Optional image guidance + download result | 3,112 |
+| Recreate a source: intake, build + review | 12,481 |
+| New PPTX scene + contract + review | 7,300 |
+| New Google scene + contract + review | 7,566 |
+| Content-led PPTX + selected component + review | 9,243 |
+| Font screening + structured critique + review | 4,346 |
+| Optional image guidance + download result | 3,173 |
 
 Intake, workspace, brand integration and image guidance load only when needed. Native-template
 authoring skips the scene contract; scene routes include its actual helper output.

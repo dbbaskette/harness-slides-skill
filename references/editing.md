@@ -62,14 +62,11 @@ node scripts/harness-slides.mjs pptx changes --file original.pptx --after revise
 Add what you saw and left alone, and why (a text edit, a colour decision, the same
 in the source). On older runtimes write the same summary by hand.
 
-A Google deck reached only through Drive can still be edited in place: export,
-edit, then replace the file's content with a Drive upload update to the same file
-ID, which keeps its link and its revision history. Do that only for a file the
-person named or one this task created; otherwise import a new copy.
+A Google deck is edited as PPTX: `drive export` it, edit, then `drive import`
+the result as a new Google Slides file ([Google Slides](google-slides.md)). The
+original is never changed.
 
 For template inspection or composition, load [template reuse](templates.md).
-For Google-only edits, use [Google operations](google-slides.md), scoped native
-objects and revision controls; the PPTX patch schema above is not needed.
 
 ## Slide roles and icons
 
