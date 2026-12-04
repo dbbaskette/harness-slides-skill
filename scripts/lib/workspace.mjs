@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile, rename, lstat, open, rm, readdir, copyFile 
 import { join, resolve, basename, extname } from 'node:path';
 import { constants } from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import { hash, digest, json, saveJson, regularInside, recordedPath, recordedLocation } from './common.mjs';
+import { hash, digest, json, saveJson, regularInside, recordedPath, recordedLocation, mapLimit } from './common.mjs';
 import { validateScene, renderSceneHtml, sceneFindings, coverage } from './scene.mjs';
 import { compileGoogleScene, applyGoogleScene, snapshotDeck, googleSession } from './google-slides.mjs';
 import {requireSceneDesign,designStatus} from './design-session.mjs';
@@ -173,7 +173,7 @@ export async function workspaceStatus(root) {
       result.nativeReviewRecorded=review.visualReviewComplete;
     } else result.ready=Boolean(review.visualReviewComplete)&&!review.pending.length;
     result.pending=review.pending;
-    for(const slide of review.slides)if(hash(await readFile(await regularInside(join(checked.dir,'review'),slide.image)))!==slide.imageSha256)throw new Error('Review image changed');
+    await mapLimit(review.slides,8,async slide=>{if(hash(await readFile(await regularInside(join(checked.dir,'review'),slide.image)))!==slide.imageSha256)throw new Error('Review image changed');});
     if(result.ready)result.status='local deck reviewed; verify target editor fidelity';
   }catch(error){result.ready=false;result.next=`Visual review required: ${error.message}`;}
   if(!w.manifest.designProject&&(w.manifest.designReport||checked.record.artifacts['quality-report.json']))try{

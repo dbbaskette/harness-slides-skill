@@ -1,0 +1,18 @@
+#!/bin/bash
+# Harness Slides bundle: run the bundled python3 with the bundle's tools first on PATH.
+set -euo pipefail
+# Find the bundle through any links to this wrapper (e.g. ~/bin/gcloud -> <bundle>/bin/gcloud). Only shell built-ins
+# and macOS's own /usr/bin/readlink are used, so the wrapper also runs when PATH holds nothing else.
+src="${BASH_SOURCE[0]}" hops=0
+while [ -L "$src" ]; do
+  hops=$((hops + 1)); [ "$hops" -le 40 ] || { echo "Too many links to ${BASH_SOURCE[0]}" >&2; exit 1; }
+  target="$(/usr/bin/readlink "$src")"
+  case "$target" in
+    /*) src="$target" ;;
+    *) case "$src" in */*) src="${src%/*}/$target" ;; *) src="$target" ;; esac ;;
+  esac
+done
+case "$src" in */*) here="${src%/*}" ;; *) here=. ;; esac
+here="$(cd "$here" && pwd -P)"
+. "$here/env.sh"
+exec "$HARNESS_BUNDLE/vendor/python/bin/python3" "$@"

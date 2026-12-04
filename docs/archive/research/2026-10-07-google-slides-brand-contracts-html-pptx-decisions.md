@@ -711,7 +711,7 @@ commits. This observation does not cover every dependency, font, icon, example
 asset or future revision. No third-party code or skill instructions were copied
 into our runtime during this research. Any later reuse should retain applicable
 notices and be reviewed against the exact source being adopted. Our
-[existing NOTICE](../../NOTICE.md) remains the implementation provenance record.
+[existing NOTICE](../../../NOTICE.md) remains the implementation provenance record.
 
 Public source definitions below are pinned where a checkout was inspected.
 Supplemental web-only reviews and official documentation are dated observations;

@@ -1,14 +1,12 @@
 // Build, render and screen a compiled composition so each slide can be seen and fixed while its design is fresh.
 import {readFile,writeFile,mkdir,rm,copyFile,lstat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {pathToFileURL} from 'node:url';
 import {auditSceneQuality} from './slide-quality.mjs';
 import {renderCompositionDir} from './compose-file.mjs';
 import {importDeck,updateDeck,exportPdf,previewPrefix} from '../google-drive-deck.mjs';
 import {poolPreview,assertReceiptCurrent,poolRemoteCurrent,poolSize} from './preview-pool.mjs';
-import {hash,regularInside,digest} from './common.mjs';
+import {hash,regularInside,digest,exec,probe,mapLimit} from './common.mjs';
 import {requireSceneDesign} from './design-session.mjs';
 import {refuse} from './refusals.mjs';
 import {themeFor,color} from './scene.mjs';
@@ -192,15 +190,15 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
   if(!file||!output)throw new Error('Provide --file COMPILED_DIR and a new --output directory');
   if(!['google','local'].includes(renderer))throw new Error('Renderer must be google or local');
   if(section&&!designProject)throw refuse('--section needs --design-project: a section is checked against the approved design',{code:'input-invalid'});
-  const run=deps.run??promisify(execFile),drive={importDeck,updateDeck,exportPdf,poolPreview,...deps.drive};
+  const run=deps.run??exec,drive={importDeck,updateDeck,exportPdf,poolPreview,...deps.drive};
   const dir=resolve(file),load=async name=>JSON.parse(await readFile(join(dir,name),'utf8')),scene=await load('scene.json'),structure=await load('structure.json');
   const wanted=slide===undefined?null:scene.slides.findIndex(s=>s.id===slide);
   if(wanted===-1)throw new Error(`No slide ${slide}; choose one of ${scene.slides.map(s=>s.id).join(', ')}`);
   // With --design-project the build is checked against the design approved now, before anything is rendered or uploaded.
   const approved=designProject?await requireSceneDesign(scene,designProject,undefined,{section}):null;
-  const tool=async(command,args,options)=>{try{return await run(command,args,options);}catch(error){throw new Error(error.code==='ENOENT'?'Poppler (pdfinfo, pdftoppm) is required to turn the render into images: brew install poppler':String(error.message).split('\n')[0]);}};
+  const tool=async(command,args,options,call=run)=>{try{return await call(command,args,options);}catch(error){throw new Error(error.code==='ENOENT'?'Poppler (pdfinfo, pdftoppm) is required to turn the render into images: brew install poppler':String(error.message).split('\n')[0]);}};
   // Check the image tools before anything is uploaded, so a missing tool cannot strand a Drive file.
-  const pdfinfo=customPdfinfo||process.env.HARNESS_PDFINFO||'pdfinfo',pdftoppm=customPdftoppm||process.env.HARNESS_PDFTOPPM||'pdftoppm';await tool(pdfinfo,['-v'],{timeout:15000});await tool(pdftoppm,['-v'],{timeout:15000});
+  const pdfinfo=customPdfinfo||process.env.HARNESS_PDFINFO||'pdfinfo',pdftoppm=customPdftoppm||process.env.HARNESS_PDFTOPPM||'pdftoppm';const asked=(command,args,options)=>probe(run,command,args,options);await tool(pdfinfo,['-v'],{timeout:15000},asked);await tool(pdftoppm,['-v'],{timeout:15000},asked);
   output=resolve(output);await mkdir(output,{mode:0o700});let remote=null;
   try {
     const deck=join(output,'deck.pptx'),pdf=join(output,'deck.pdf'),built=await renderCompositionDir({file:dir,output:deck});
@@ -211,8 +209,9 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
         await drive.exportPdf({fileId:remote.id,output:pdf},deps.google);
       }else{
         // The pool replaces its least recently used file and exports the render while that file is leased to this preview.
-        let leased=null;
-        try{remote=await drive.poolPreview({file:deck,size,fileId,render:async(r,google)=>{leased=r;await drive.exportPdf({fileId:r.id,output:pdf},google);}},deps.google);}
+        // The pool may ask for the render again; only the PDF this preview exported is removed first.
+        let leased=null,exported=false;
+        try{remote=await drive.poolPreview({file:deck,size,fileId,render:async(r,google)=>{leased=r;if(exported)await rm(pdf);await drive.exportPdf({fileId:r.id,output:pdf},google);exported=true;}},deps.google);}
         catch(error){remote=leased;throw error;}
       }
     } else {
@@ -232,13 +231,13 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
     const outlineCurrent=Boolean(outlineBytes&&hash(outlineBytes)===recorded.sha256),outline=outlineCurrent?JSON.parse(outlineBytes):null;
     const findings=await screenComposition({scene,structure,native:built.native??[],fonts:fonts?JSON.parse(await readFile(fonts,'utf8')):report.fonts,outline,delivery:contract?.medium?.delivery??'reading'}),slides=[];
     if(recorded&&!outlineCurrent)findings.push({slide:scene.slides[0].id,severity:'error',code:'outline-changed',detail:`The outline this build was compiled against (${recorded.path}) is ${outlineBytes?'changed':'missing'}. The approved wording may have moved: compile again against the current outline before previewing.`});
-    for(const [index,s] of scene.slides.entries()) {
-      if(wanted!==null&&wanted!==index)continue;
+    // Each page is its own pdftoppm process over the same PDF, a few at a time; the slides keep their deck order.
+    slides.push(...await mapLimit([...scene.slides.entries()].filter(([index])=>wanted===null||wanted===index),4,async([index,s])=>{
       const image=`slide-${String(index+1).padStart(2,'0')}.png`;
       if(deps.reuseImages?.has(index+1))await copyFile(deps.reuseImages.get(index+1),join(output,image));
       else await tool(pdftoppm,['-f',String(index+1),'-l',String(index+1),'-singlefile','-scale-to','1600','-png',pdf,join(output,image.replace(/\.png$/,''))],{timeout:60000,maxBuffer:1024*1024});
-      slides.push({id:s.id,number:index+1,title:s.title,image:join(output,image),findings:findings.filter(f=>f.slide===s.id).map(({slide:_,metrics,...rest})=>rest)});
-    }
+      return {id:s.id,number:index+1,title:s.title,image:join(output,image),findings:findings.filter(f=>f.slide===s.id).map(({slide:_,metrics,...rest})=>rest)};
+    }));
     // A render of the whole deck also gets one sheet of every slide and the packet a reviewer works from.
     const deckSha256=hash(await readFile(deck)),review={};
     if(wanted===null) {

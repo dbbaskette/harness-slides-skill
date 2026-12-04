@@ -1,8 +1,7 @@
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {existsSync} from 'node:fs';
 import {resolve} from 'node:path';
-export async function diagnose({format,env=process.env,run=promisify(execFile)}={}){
+import {exec} from './common.mjs';
+export async function diagnose({format,env=process.env,run=exec}={}){
   if(format&&!['pptx','google-slides'].includes(format))throw new Error('Doctor --format is pptx or google-slides');
   const prepared=resolve('.harness-slides','test-python','bin','python'),testPython=env.HARNESS_IMAGE_TEST_PYTHON??(existsSync(prepared)?prepared:'python3');
   const commands={python3:{path:'python3',args:['--version']},soffice:{path:env.HARNESS_SOFFICE??'soffice',args:['--version']},pdftoppm:{path:env.HARNESS_PDFTOPPM??'pdftoppm',args:['-v']},pdfinfo:{path:env.HARNESS_PDFINFO??'pdfinfo',args:['-v']},gcloud:{path:'gcloud',args:['--version']},pillow:{path:testPython,args:['-c','import PIL; print(PIL.__version__)']}};

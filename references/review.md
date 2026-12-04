@@ -2,11 +2,11 @@
 
 | Built with | While building | Before delivery |
 | --- | --- | --- |
-| [Compositions](compositions.md) | `compose preview` after each batch of up to three slides; inspect every changed image | `compose preview` of the whole build, every image opened. With an approved design, also `review --compiled` and [native critique](native-critique.md)'s assessment. Nothing else is required unless a PDF export or an editability check was asked for |
+| [Compositions](compositions.md) | `compose preview` after each batch of up to three slides; inspect every changed image | [Deliver](compose-deliver.md): `compose preview` of the whole build, every image opened. With an approved design, also `review --compiled` and [native critique](native-critique.md)'s assessment. Nothing else is required unless a PDF export or an editability check was asked for |
 | Typed components or scenes | Render each changed slide | This page, plus [font screening and critique](quality.md) |
 | Native template tools | Render each changed slide | This page, plus [native critique](native-critique.md) |
 | Scoped edits to an existing deck | Render each changed slide | This page; compare with the source |
-| [Recreation of a source](compositions.md#recreating-a-source) | Render each slide beside its source page | Compare every slide with its source page; count nodes and arrows |
+| [Recreation of a source](recreate.md) | Render each slide beside its source page | Compare every slide with its source page; count nodes and arrows |
 
 Inspect each built/changed slide while its design context is fresh. A reviewer
 must actually view the rendered pixels; rendering alone is not an inspection.

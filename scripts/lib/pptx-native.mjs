@@ -3,16 +3,12 @@ import {constants} from 'node:fs';
 import {readFile,writeFile,copyFile,mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
-import {fileURLToPath} from 'node:url';
 import {validateScene,themeFor,color,textRuns} from './scene.mjs';
 import {validateBrandContract,checkBrandSources} from './brand-contract.mjs';
 import {pptxTool} from './presentation-tools.mjs';
+import {python} from './common.mjs';
 
 import {iconIndexFor,nativeIcon} from './icon-index.mjs';
-
-const exec=promisify(execFile);
 
 // Check every requested icon against the brand's hashed library index before anything is built.
 export async function checkIcons(structure,brand,getIndex=iconIndexFor(brand)) {
@@ -77,9 +73,7 @@ export async function emitNativePptx({scene,structure={groups:[],connectors:[]},
       pptx.addSlide().addNotes('');template=join(dir,'neutral.pptx');
       await writeFile(template,await pptx.write({outputType:'nodebuffer'}));
     }
-    let stdout;
-    try{({stdout}=await exec('python3',['-B',fileURLToPath(new URL('./pptx-native.py',import.meta.url)),'emit',resolve(template),planFile,built],{timeout:120000,maxBuffer:16*1024*1024}));}
-    catch(error){throw new Error(error.code==='ENOENT'?'Python 3.9+ is required. Run harness-slides doctor.':error.stderr?.trim()||error.message);}
+    const {stdout}=await python('./pptx-native.py',['emit',resolve(template),planFile,built],{timeout:120000,maxBuffer:16*1024*1024});
     const emitted=JSON.parse(stdout),inventory=await pptxTool('inspect',[built]);
     // An existing file is never replaced. A copy that stops part way is removed; one that found a file already there leaves it alone.
     try{await copyFile(built,target,constants.COPYFILE_EXCL);}
@@ -94,9 +88,7 @@ export async function templateLayouts(brand) {
   validateBrandContract(brand,{medium:'slides'});await checkBrandSources(brand);
   const native=brand.design.nativeTemplate;
   if(!native)return {default:'Content',layouts:[{name:'Cover',title:true,subtitles:2,pictures:0},{name:'Section',title:true,subtitles:1,pictures:0},{name:'Closing',title:true,subtitles:0,pictures:0}],use:'Neutral layouts use editable text with the contract typography and geometry.'};
-  let stdout;
-  try{({stdout}=await exec('python3',['-B',fileURLToPath(new URL('./pptx-native.py',import.meta.url)),'layouts',resolve(native.path),native.layoutPart],{timeout:60000,maxBuffer:4*1024*1024}));}
-  catch(error){throw new Error(error.code==='ENOENT'?'Python 3.9+ is required. Run harness-slides doctor.':error.stderr?.trim()||error.message);}
+  const {stdout}=await python('./pptx-native.py',['layouts',resolve(native.path),native.layoutPart],{timeout:60000,maxBuffer:4*1024*1024});
   const found=JSON.parse(stdout);
   return {default:found.default,layouts:found.layouts.map(l=>({name:l.name,title:Boolean(l.title),subtitles:l.subtitles.length,pictures:l.pictures,canvas:l.default,...(l.subtitled?{subtitled:true}:{})})),use:'A content slide that sets a subtitle moves to the layout marked subtitled, and keeps its canvas. A slide on the default layout has a canvas. A slide that names another layout fills its title and up to that many subtitle lines, and has no canvas. A layout with pictures has a slot for a photo: give the slide picture:{src,alt} and it is cropped to fill the slot. Left unfilled the slot renders as an empty panel, so without a picture prefer layouts with pictures: 0. A layout with title: false shows no title.'};
 }

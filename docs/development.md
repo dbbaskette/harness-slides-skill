@@ -50,7 +50,7 @@ runtime returned for the task; guidance snapshots contain instructions only.
 - [Other authoring methods](../references/authoring.md)
 - [Native PowerPoint editing](../references/editing.md)
 - [Runtime capabilities and integration contract](specs/2026-10-14-design-integration-contract.md)
-- [Architecture and provenance](implementation-plan.md)
+- [Architecture and provenance](archive/implementation-plan.md); older plans, research and reviews are in the [archive](archive/README.md)
 
 ## Documentation and releases
 
@@ -60,4 +60,4 @@ in `references/` and maintainer records in `docs/`. After changing guidance, run
 then check local links with `npm run docs:check`.
 
 [Release procedures](releases.md) explain runtime versions, compatible guidance,
-checksums, updates, and rollback. The current published release is 0.17.0.
+checksums, updates, and rollback. GitHub Releases lists the published versions.

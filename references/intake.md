@@ -15,7 +15,7 @@ For an existing presentation, offer these editing freedoms:
   arrows and where they run, the same groups and bands, and what each legend color
   means. Change only fonts, colors, identity, spacing and alignment. Add a cover or
   split a page only when the user agrees. Follow
-  [recreating a source](compositions.md#recreating-a-source).
+  [recreating a source](recreate.md).
 - **Polish:** improve spacing, alignment, typography and visual consistency;
   retain slide structure, wording and native objects where practical.
 - **Redesign, retain content:** redesign chosen slides while retaining claims,

@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile, lstat, realpath } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const digest = value => hash(JSON.stringify(value));
 // The same content gives the same digest whatever order its object keys were written in, for values that callers
@@ -33,3 +36,43 @@ export function recordedPath(base,target,project){
 }
 // The file a record names, resolved against the record's folder. An absolute path, as earlier records kept, is returned as it is.
 export const recordedLocation=(base,path)=>typeof path==='string'?resolve(base,path):path;
+
+// Child processes. exec is execFile as a promise; every module that spawns a tool shares this one.
+export const exec = promisify(execFile);
+// A Python helper beside these modules, run without writing bytecode. A failure reads as the helper's own error output,
+// or names the doctor when Python itself is missing.
+export async function python(helper, args, options, run = exec) {
+  try { return await run('python3', ['-B', fileURLToPath(new URL(helper, import.meta.url)), ...args], options); }
+  catch (error) { throw new Error(error.code === 'ENOENT' ? 'Python 3.9+ is required. Run harness-slides doctor.' : error.stderr?.trim() || error.message); }
+}
+// A tool's version answer, asked once per process for each runner, command and arguments. Only an answer is kept:
+// a failure (a tool not installed yet) is asked again next time.
+const probes = new WeakMap();
+export function probe(run, command, args, options) {
+  let held = probes.get(run);
+  if (!held) probes.set(run, held = new Map());
+  const key = JSON.stringify([command, ...args]);
+  if (!held.has(key)) {
+    const pending = run(command, args, options);
+    held.set(key, pending);
+    pending.catch(() => { if (held.get(key) === pending) held.delete(key); });
+  }
+  return held.get(key);
+}
+// fn over items, at most limit at a time, results in item order. After a failure no new item starts; the calls already
+// running settle, and the failure of the earliest item is thrown, as a loop over the items one by one would have thrown it.
+export async function mapLimit(items, limit, fn) {
+  const results = new Array(items.length), failures = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length && !failures.length) {
+      const index = next++;
+      try { results[index] = await fn(items[index], index); }
+      catch (error) { failures.push([index, error]); }
+    }
+  };
+  const workers = Math.max(1, Math.floor(Number(limit)) || 1);
+  await Promise.all(Array.from({ length: Math.min(workers, items.length) }, worker));
+  if (failures.length) throw failures.sort((a, b) => a[0] - b[0])[0][1];
+  return results;
+}

@@ -44,7 +44,7 @@ brand-specific adapters.
 
 There are two different provenance records. The October 6 report explicitly
 describes research recommendations and prototypes. Harness Slides'
-[NOTICE](../../NOTICE.md) records direct extraction of generic tooling from
+[NOTICE](../../../NOTICE.md) records direct extraction of generic tooling from
 Tanzu Brand, and source-reviewed ideas from office-kit/pptx, presentation-skill,
 agent-slides, Microsoft CAT, dom-to-pptx, mk-present and OpenAI Google Slides.
 It says no third-party skill source was copied. Its runtime dependencies are
@@ -122,13 +122,13 @@ not evidence that these additions already work.
 | P1 | **A representative deck benchmark** | Rendering, native objects, preservation, studio and guidance have regression tests. | A common brief containing data, comparison, process, architecture, quote and product imagery. Check factual retention, native editability and visual review across outputs; assess repetition against content rather than count layouts. |
 
 The current-state assessment is based on
-[scene validation](../../scripts/lib/scene.mjs),
-[layout recipes](../../scripts/lib/layouts.mjs),
-[PowerPoint rendering](../../scripts/lib/pptx-render.mjs),
-[Google compilation](../../scripts/lib/google-slides.mjs),
-[review](../../scripts/lib/slide-review.mjs),
-[studio](../../scripts/lib/studio.mjs), and the routed guidance in
-[SKILL.md](../../SKILL.md). Some richer features can already be authored through
+[scene validation](../../../scripts/lib/scene.mjs),
+[layout recipes](../../../scripts/lib/layouts.mjs),
+[PowerPoint rendering](../../../scripts/lib/pptx-render.mjs),
+[Google compilation](../../../scripts/lib/google-slides.mjs),
+[review](../../../scripts/lib/slide-review.mjs),
+[studio](../../../scripts/lib/studio.mjs), and the routed guidance in
+[SKILL.md](../../../SKILL.md). Some richer features can already be authored through
 native tools or templates; the gaps above concern their systematic support in
 the generic scene/workspace path.
 

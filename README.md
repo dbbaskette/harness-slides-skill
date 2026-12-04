@@ -22,8 +22,8 @@ bash scripts/Install-Harness-Slides.sh
 This installs the current runtime from `main` and reports its version. The installer adds the skill to all three agents. Look for `"status": "installed"`
 and `"dependencies": "installed"` in the result, then start a new agent session.
 
-[Earlier tagged release v0.17.0](https://github.com/dbbaskette/harness-slides-skill/releases/tag/v0.17.0)
-· [Release notes: 0.17.0](docs/releases/v0.17.0.md)
+[Tagged releases](https://github.com/dbbaskette/harness-slides-skill/releases)
+· [Release notes](docs/releases.md)
 
 ### 2. Open your project
 
@@ -120,6 +120,15 @@ See [versions and updates](docs/releases.md) for details.
 See [development setup and checks](docs/development.md),
 [verification and known limits](docs/verification.md), and
 [instruction context measurements](docs/context-usage.md).
+
+## macOS zip (maintainers)
+
+For colleagues on Apple Silicon Macs without Git or Homebrew, a maintainer can build
+a self-contained zip (Harness Slides plus Node.js, Python, Google Cloud CLI and
+Poppler, with Harness Brand and the maintainer's brand packs) that installs into
+Claude Code with `./install.sh`. The brand packs are copied in at build time only and
+never committed here; the zip is for use inside the company. It is separate from the
+installer above. See [the macOS bundle guide](tools/bundle-macos/README.md).
 
 ## Working with brands
 

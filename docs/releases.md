@@ -1,6 +1,8 @@
 # Versioned releases
 
-The current published release is [0.17.0](releases/v0.17.0.md). [0.18.0](releases/v0.18.0.md) and [0.19.0](releases/v0.19.0.md) are merged and not yet published as GitHub Releases.
+GitHub Releases lists what is published; `package.json` gives the version on `main`.
+Notes for tagged versions are in [releases/](releases/), for example
+[1.6.1](releases/v1.6.1.md), [1.6.0](releases/v1.6.0.md) and [0.19.0](releases/v0.19.0.md).
 
 GitHub Releases and immutable `v<package-version>` tags identify supported runtime
 code. The release ZIP contains the exact tagged source and installer; its SHA-256
@@ -59,7 +61,7 @@ else made, and git honours its config, hooks, alternates, replacement refs and
 grafts. Each `start` and `pin` deletes it and fetches into a fresh one, with git's
 system and global config ignored, so only the trusted URL decides what is read.
 
-Users see “Using Harness Slides v0.17.0”. `--version` is an offline human-readable
+Users see “Using Harness Slides v<runtimeVersion>”. `--version` is an offline human-readable
 check; `version` returns `package`, `runtimeVersion`, the stable `runtime`
 address and `capabilities` as JSON, and `doctor` reports the same address and
 version. Run them from the returned runtime. `capabilities` names the

@@ -30,7 +30,7 @@ older receipts.
 Runtime version is now `0.3.0`. Guidance requires that version so older helpers
 are not given unsupported image commands. Existing task pins retain their
 original runtime. The optional Python worker's AGPL license and upstream
-license are explicit in [notices](../../NOTICE.md); other engine code retains
+license are explicit in [notices](../../../NOTICE.md); other engine code retains
 its stated MIT license.
 
 ## Measurement
@@ -80,7 +80,7 @@ export and context cleanup. They do not establish real Google sign-in behavior.
 The clean macOS gate installs the actual pinned dependencies and checks the
 upstream source hashes without opening an account session. It also runs the
 full engine/installer/browser/native-rendering suite. Results for the final tree
-are recorded in [verification](../verification.md).
+are recorded in [verification](../../verification.md).
 
 Live Google sign-in, account-specific model access and image generation/download
 remain an acceptance checkpoint. No live image was requested and no account

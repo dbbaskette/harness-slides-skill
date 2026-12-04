@@ -6,18 +6,18 @@ description: Create, redesign, edit and visually review editable Google Slides o
 # Harness Slides
 
 The AI owns story and design unless supplied. A user can provide a brief, source
-documents or an existing deck; never require them to design an outline or JSON.
-Default to native Google Slides, honoring explicit PowerPoint requests.
-Branding is optional: the draft/build path supports neutral live or reading
-profiles and neutral cover, section and closing layouts.
+documents or an existing deck; never require them to type commands or design an
+outline or JSON. Default to native Google Slides, honoring explicit PowerPoint
+requests. Branding is optional: the draft/build path supports neutral live or
+reading profiles and neutral cover, section and closing layouts.
 
-For new creative work, decide each slide's content and assets on its own merits
-and review what the visual explains; generated art is one option, not a quota.
-Choose each slide's composition and visual assets from its own content. Carry
-the theme and narrative across the deck; do not carry a list or layout choice
-across slides by default. Follow [design](references/design.md) for creative work. Before building,
-walk through concrete slide proposals and wait for actual user approval via the
-available question tool or chat; follow [design walkthrough](references/design-walkthrough.md).
+For new creative work, follow [design](references/design.md): choose each
+slide's composition and assets from its own content and review what the visual
+explains; generated art is one option, not a quota. Carry the theme and
+narrative across the deck; do not carry a list or layout choice across slides
+by default. Before building, walk
+through concrete slide proposals and wait for actual user approval via the
+available question tool or chat ([walkthrough](references/design-walkthrough.md)).
 Honor explicitly requested autonomy. Show native output and pause again for
 revisions unless that checkpoint was explicitly waived.
 
@@ -27,13 +27,12 @@ At start/resume, tell the user “Using Harness Slides v<runtimeVersion>” from
 helper result; guidance revision is separate. Offline version checks use
 `harness-slides.mjs version` from the returned runtime.
 
-Accept the accompanying plain-language request and operate the needed helpers
-from the returned runtime. The AI prepares scenes and patches; never require
-users to type commands or design an outline/JSON. A bare invocation should offer
-create, edit, preview, resume/restore or review/export and ask for the relevant
-brief, deck or workspace. Ask only for missing material decisions. Resolve local
-prerequisites within scope; provider access and external changes retain their
-normal authorization requirements.
+Accept the plain-language request and operate the needed helpers from the
+returned runtime; the AI prepares scenes and
+patches. A bare invocation should offer create, edit, preview, resume/restore or
+review/export and ask for the relevant brief, deck or workspace. Ask only for
+missing material decisions. Resolve local prerequisites within scope; provider
+access and external changes retain their normal authorization requirements.
 
 For an existing deck, resolve editing freedom and target slides using
 [intake](references/intake.md). Honor choices already supplied. Preserve the
@@ -44,23 +43,23 @@ this engine. Apply its selected contract and assets; do not mix identities.
 
 | Task | Read |
 | --- | --- |
-| New deck or full rework | First [draft](references/draft.md) it, get the story approved, then take the look from the brand add-on's choice step when it supplies directions, or reuse settled choices and compare content samples for an open visual choice, as the [walkthrough](references/design-walkthrough.md) says. A studio runner hosts these checkpoints and never skips one. Then, to build: [design](references/design.md) and [compositions](references/compositions.md) |
-| Redesign that keeps the content | [Design](references/design.md) and [walkthrough](references/design-walkthrough.md), then [compositions](references/compositions.md) |
-| Recreate a poster, PDF or another tool's deck in a brand, keeping its look | [Intake](references/intake.md)'s Recreate freedom, then [recreating a source](references/compositions.md#recreating-a-source). No draft outline and no look samples: the source is the proposal. Build one slide, show it beside its source page, then build the rest |
-| More than about ten content slides, in a harness that runs subagents | Also [parallel build](references/parallel-build.md), once the walkthrough is approved |
+| New deck or full rework | [Draft](references/draft.md) it and get the story approved; it says how the look is settled, following the [walkthrough](references/design-walkthrough.md), whose checkpoints a studio runner never skips. Then build with [design](references/design.md) and [compositions](references/compositions.md) |
+| Redesign that keeps the content | [Design](references/design.md), [walkthrough](references/design-walkthrough.md) and [proposal](references/proposal.md), then [compositions](references/compositions.md) |
+| Recreate a poster, PDF or another tool's deck in a brand, keeping its look | [Intake](references/intake.md)'s Recreate freedom, then [recreating a source](references/recreate.md) and [compositions](references/compositions.md) |
+| More than about ten content slides, in a harness that runs subagents | Also [parallel build](references/parallel-lead.md), once the walkthrough is approved |
 | A deck that compositions cannot express, or a chart linked to Google Sheets | [Other methods](references/authoring.md); load only the one chosen |
 | Polish, content-preserving patch or selected-slide edit | [PPTX editing](references/editing.md) or [Google operations](references/google-slides.md), matching the destination |
 | Native Google access/operations | [Google Slides](references/google-slides.md) |
 | Writing a brand add-on or choosing among templates | [Brand add-ons](references/brand-addons.md); [template reuse](references/templates.md) only for inspection/composition. A deck that only uses an exported brand contract needs neither |
-| Final rendering and verification, other than of a composed deck | [Review](references/review.md); its first table says which checks apply to the method used |
+| Final rendering and verification | A composed deck: [deliver](references/compose-deliver.md). Otherwise [review](references/review.md); its first table says which checks apply |
 | Scene or composition project browser, resume and version controls | [Workspace](references/workspace.md) |
-| Custom image generation or image setup | [Images](references/images.md) |
+| Custom image generation or setup, supplied images or generated art a deck uses | [Images](references/images.md) |
 | Assess, add or replace meaningful icons | [Icon opportunities](references/icon-opportunities.md) |
-| Supplied images or generated art a deck uses | [Images](references/images.md) |
 
 The guidance snapshot contains instructions only. Resolve references here; run
 commands from the **runtime** this session's start or resume returned, never this
-snapshot or a path kept from an earlier session. Write artifacts in the user's project. Keep the installed skill unchanged.
+snapshot or a path kept from an earlier session. Write artifacts in the user's
+project. Keep the installed skill unchanged.
 
 ```sh
 node scripts/harness-slides.mjs --help

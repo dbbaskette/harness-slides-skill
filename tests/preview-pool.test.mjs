@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile,readFile,mkdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {poolPreview,poolStatus,poolRemoteCurrent,assertReceiptCurrent,parseReceipt,poolSize,poolFolderName,replacedMessage} from '../scripts/lib/preview-pool.mjs';
+import {poolPreview,poolStatus,poolState,poolRemoteCurrent,assertReceiptCurrent,parseReceipt,poolSize,poolFolderName,replacedMessage} from '../scripts/lib/preview-pool.mjs';
 import {problemsOf} from '../scripts/lib/refusals.mjs';
 import {fakeDrive} from './pool-fixtures.mjs';
 
@@ -131,7 +131,8 @@ test('one sign-in serves the whole preview: a token that changes halfway does no
 test('a write from another computer while the render is read back is refused, and Drive server errors are retried',async t=>{
   const dir=await temporary(t),file=join(dir,'deck.pptx');await writeFile(file,pptx('mine'));
   let other=null;const drive=fakeDrive({onExport:async id=>{if(other)drive.writeAsAnother(id,other);}}),deps=depsFor(drive,join(dir,'pool'),{retryMs:1});
-  const exportIt=async(r,google)=>{await (await import('../scripts/google-drive-deck.mjs')).exportPdf({fileId:r.id,output:join(dir,`${r.pool.generation}.pdf`)},google);};
+  // A write that leaves this preview's lease in place is read once more before it is refused, so each export gets its own name.
+  let exports=0;const exportIt=async(r,google)=>{await (await import('../scripts/google-drive-deck.mjs')).exportPdf({fileId:r.id,output:join(dir,`${r.pool.generation}-${++exports}.pdf`)},google);};
   await poolPreview({file,size:1,render:exportIt},deps);
   other='theirs';
   const error=await poolPreview({file,size:1,render:exportIt},deps).catch(e=>e);
@@ -139,6 +140,103 @@ test('a write from another computer while the render is read back is refused, an
   other=null;drive.state.serverErrors=2;
   const retried=await poolPreview({file,size:1,render:exportIt},deps);assert.equal(retried.pool.route,'drive-update');assert.equal(drive.live().length,1);
 });
+
+test('Drive finishing a conversion after the upload answers is not a change: the settled modifiedTime is kept, on every route',async t=>{
+  const dir=await temporary(t),file=join(dir,'deck.pptx');await writeFile(file,pptx('mine'));
+  for(const refuseUpdate of [false,true]){
+    const exportIt=async(r,google)=>{await (await import('../scripts/google-drive-deck.mjs')).exportPdf({fileId:r.id,output:join(dir,`${refuseUpdate}-${r.id}-${r.pool.generation}.pdf`)},google);};
+    const drive=fakeDrive({lateConvert:true,refuseUpdate}),state=join(dir,`pool-${refuseUpdate}`),deps=depsFor(drive,state,{retryMs:1});
+    // The first preview creates the file; the second replaces it in place, or, when Drive refuses that, with a new file.
+    await poolPreview({file,size:1,render:exportIt},deps);
+    const remote=await poolPreview({file,size:1,render:exportIt},deps);
+    assert.equal(remote.pool.route,refuseUpdate?'replace-and-trash':'drive-update');
+    const uploads=drive.writes.filter(w=>w[0]==='upload'),stored=drive.files.get(remote.id).modifiedTime;
+    assert.equal(remote.pool.modifiedTime,stored);
+    assert.equal((await poolState({poolState:state})).pools['person@example.invalid'].slots[1].modifiedTime,stored);
+    assert.equal(uploads.length,2);
+  }
+});
+
+test('every write stamps this preview\'s lease, and the stamp goes before the upload',async t=>{
+  const dir=await temporary(t),file=join(dir,'deck.pptx');await writeFile(file,pptx('mine'));
+  const drive=fakeDrive(),deps=depsFor(drive,join(dir,'pool'));
+  await poolPreview({file,size:1},deps);await poolPreview({file,size:1},deps);
+  // Create: the lease is in the new file's metadata. Update: the stamp PATCH carries it, and the upload follows.
+  assert.deepEqual(drive.writes.map(w=>w[0]),['upload','stamp','upload']);
+  const [created,stamped]=[drive.writes[0][2],drive.writes[1][2]];
+  assert.match(created.harnessPreviewLease,/^[0-9a-f-]{36}$/);assert.match(stamped.harnessPreviewLease,/^[0-9a-f-]{36}$/);
+  assert.notEqual(created.harnessPreviewLease,stamped.harnessPreviewLease);
+  assert.deepEqual([stamped.harnessPreviewPoolSlot,stamped.harnessPreviewGeneration],['1','2']);
+});
+
+test('another computer\'s preview stamping the file before this preview reads it back is refused, in either order',async t=>{
+  const dir=await temporary(t),file=join(dir,'deck.pptx');await writeFile(file,pptx('mine'));
+  for(const when of ['stamp','upload']){
+    for(const sameGeneration of [false,true]){
+      let armed=false,rendered=false;
+      const drive=fakeDrive({afterWrite:async(kind,id)=>{if(armed&&kind===when){armed=false;drive.stampAsAnother(id,'their-lease',sameGeneration?2:9);if(kind==='upload')drive.writeAsAnother(id,'theirs');}}});
+      const deps=depsFor(drive,join(dir,`pool-${when}-${sameGeneration}`),{retryMs:1});
+      await poolPreview({file,size:1},deps);
+      armed=true;
+      const error=await poolPreview({file,size:1,render:async()=>{rendered=true;}},deps).catch(e=>e);
+      assert.equal(error.message,'The preview deck changed while it was being read; preview again.',`${when} ${sameGeneration}`);
+      assert.deepEqual([problemsOf(error)[0].code,problemsOf(error)[0].provider],['provider-failed','google']);
+      assert.equal(rendered,false);
+    }
+  }
+});
+
+test('a lease or generation replaced while the render is read back is refused at once, with no second render',async t=>{
+  const dir=await temporary(t),file=join(dir,'deck.pptx');await writeFile(file,pptx('mine'));
+  for(const [name,change] of [['lease',{harnessPreviewLease:'their-lease'}],['generation',{harnessPreviewGeneration:'99'}]]){
+    for(const moved of [false,true]){
+      const drive=fakeDrive(),deps=depsFor(drive,join(dir,`pool-${name}-${moved}`));
+      await poolPreview({file,size:1},deps);
+      let renders=0;
+      const error=await poolPreview({file,size:1,render:async r=>{renders++;const f=drive.files.get(r.id);f.appProperties={...f.appProperties,...change};if(moved)drive.touch(r.id);}},deps).catch(e=>e);
+      assert.equal(error.message,'The preview deck changed while it was being read; preview again.',`${name} ${moved}`);
+      assert.equal(renders,1);
+    }
+  }
+  // A trashed file is not rendered again either.
+  const drive=fakeDrive(),deps=depsFor(drive,join(dir,'pool-trashed'));let renders=0;
+  const error=await poolPreview({file,size:1,render:async r=>{renders++;drive.files.get(r.id).trashed=true;drive.touch(r.id);}},deps).catch(e=>e);
+  assert.equal(error.message,'The preview deck changed while it was being read; preview again.');assert.equal(renders,1);
+});
+
+test('Drive moving modifiedTime on its own after the read-back earns exactly one more render of the same upload; twice is refused',async t=>{
+  const dir=await temporary(t),file=join(dir,'deck.pptx');await writeFile(file,pptx('mine'));
+  const {exportPdf}=await import('../scripts/google-drive-deck.mjs');
+  for(const moves of [1,2]){
+    let left=0;const drive=fakeDrive({onExport:async id=>{if(left>0){left--;drive.touch(id);}}}),state=join(dir,`pool-${moves}`),deps=depsFor(drive,state);
+    await poolPreview({file,size:1},deps);
+    left=moves;const seen=[],uploads=drive.writes.filter(w=>w[0]==='upload').length;
+    const result=await poolPreview({file,size:1,render:async(r,google)=>{seen.push([r.id,r.pool.modifiedTime]);await exportPdf({fileId:r.id,output:join(dir,`${moves}-${seen.length}.pdf`)},google);}},deps).catch(e=>e);
+    assert.equal(seen.length,2);assert.equal(seen[0][0],seen[1][0]);assert.ok(seen[1][1]>seen[0][1]);
+    assert.equal(drive.writes.filter(w=>w[0]==='upload').length,uploads+1,'the second render reads the same upload');
+    if(moves===1){
+      const stored=drive.files.get(result.id).modifiedTime;
+      assert.equal(result.pool.modifiedTime,stored);assert.equal(seen[1][1],stored);
+      assert.equal((await poolState({poolState:state})).pools['person@example.invalid'].slots[1].modifiedTime,stored);
+      assert.equal(result.pool.generation,2);assert.equal(drive.live().length,1);
+    }else{
+      assert.equal(result.message,'The preview deck changed while it was being read; preview again.');
+      assert.deepEqual([problemsOf(result)[0].code,problemsOf(result)[0].provider],['provider-failed','google']);
+    }
+  }
+});
+
+test('a review render the pool asks for twice replaces only its own PDF',async t=>{
+  const dir=await temporary(t),file=join(dir,'deck.pptx'),output=join(dir,'review');await writeFile(file,pptx('deck'));await mkdir(output);
+  const {renderGoogle}=await import('../scripts/lib/slide-review.mjs');
+  let left=0;const drive=fakeDrive({onExport:async id=>{if(left>0){left--;drive.touch(id);}}}),google=depsFor(drive,join(dir,'pool'));
+  await poolPreview({file,size:1},google);left=1;
+  const run=async(command,args)=>command==='pdfinfo'?{stdout:'Pages: 1\n'}:(await writeFile(args.at(-1)+'.png',''),{stdout:''});
+  const result=await renderGoogle({file,output,selected:[1],title:'Deck',poolSize:1,google,run});
+  assert.equal(result.count,1);assert.equal(drive.calls.filter(c=>c[1].endsWith('/export')).length,2,'one export, then one more after Drive moved the time');
+  assert.match(await readFile(join(output,'snapshot.pdf'),'latin1'),/^%PDF-1\.7 /);
+});
+
 
 test('the generation rises before Drive is touched, so a failed or uncertain replacement still retires older receipts',async t=>{
   const dir=await temporary(t),file=join(dir,'deck.pptx');await writeFile(file,pptx('deck'));
