@@ -9,6 +9,7 @@ build branded decks and restyle existing Google Slides decks or Docs in a brand.
 INTERNAL: this zip contains internal company brand assets. Do not share it, or anything
 in it, outside the company.
 
+Needs an Apple Silicon Mac with macOS 15 (Sequoia) or later.
 You do not need Homebrew, Git or any other install.
 
 Install
@@ -39,8 +40,12 @@ Branding (Harness Brand): name the brand in the request. Installed brands:
 
 What install.sh changes
   - Copies the bundle to ~/Library/Application Support/Harness Slides Bundle
-  - Links it into Claude Code as ~/.claude/skills/harness-slides (asks first if another
-    harness-slides skill is there; never deletes it)
+  - Replaces an earlier Harness Slides install (from the repository installer): moves its
+    ~/Library/Application Support/Harness Slides folder and its harness-slides skill links
+    (in ~/.claude, ~/.agents, ~/.cursor and ~/.codex) to the Trash. Your decks, previews and
+    Google sign-in are kept.
+  - Links it into Claude Code as ~/.claude/skills/harness-slides (asks first if some other
+    harness-slides skill is there; never deletes that one)
   - Installs Harness Brand with its own installer at ~/Library/Application Support/Harness Brand,
     links it and the brand shortcuts into ~/.claude/skills (and ~/.codex/skills), and records
     the bundled brands folder in ~/.config/harness-brand/data. It asks first if you already

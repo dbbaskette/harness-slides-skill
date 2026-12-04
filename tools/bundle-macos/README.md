@@ -2,7 +2,7 @@
 
 Builds `dist/harness-slides-macos-arm64-<version>.zip`: Harness Slides with every tool it
 needs, plus Harness Brand, the company brand packs and the Python wheels its rebranding uses,
-for colleagues on Apple Silicon Macs who should not have to clone the repository or install
+for colleagues on Apple Silicon Macs running macOS 15 (Sequoia) or later who should not have to clone the repository or install
 Homebrew, Node, Python, gcloud or Poppler. They unzip it, run `./install.sh`, and get Harness
 Slides, Harness Brand and the brand shortcut skills in Claude Code with Google Cloud CLI signed in.
 
@@ -16,13 +16,13 @@ or published anywhere by these tools; share it however you like.
 
 ## Build
 
-On an Apple Silicon Mac with Homebrew's `poppler` installed (`brew install poppler`),
-from the repository root:
+On an Apple Silicon Mac, from the repository root (Homebrew is not needed):
 
 ```sh
 node tools/bundle-macos/build.mjs            # writes dist/harness-slides-macos-arm64-<version>.zip and .sha256
 node tools/bundle-macos/build.mjs --keep-work  # also keeps the staged folder in dist/.work-<pid>/
 node tools/bundle-macos/build.mjs --harness-brand DIR --brand-data DIR   # other sources for the brands
+node tools/bundle-macos/build.mjs --update-poppler   # re-pin Poppler's bottles (see Updating pins)
 ```
 
 `--harness-brand` defaults to the installed `~/Library/Application Support/Harness Brand/current`;
@@ -49,9 +49,12 @@ The build:
    skill starts work with `sync-guidance.mjs start --from-dir <bundle>/runtime/bundled-guidance`,
    and a runtime carrying that folder uses it for any `start` given no folder or revision, so
    Harness Brand's `guidance start` (which passes only a project) is offline too. No Git.
-4. Copies `pdftoppm` and `pdfinfo` from Homebrew with every non-system library they load,
-   rewrites the install names to `@loader_path`, removes Homebrew rpaths, re-signs each
-   file ad hoc (`codesign -f -s -`) and adds a fontconfig file pointing at macOS's fonts.
+4. Takes `pdftoppm` and `pdfinfo` with every non-system library they load from Homebrew's
+   bottles for macOS 15 (`arm64_sequoia`), pinned with their sha256 in `poppler-bottles.json`
+   and downloaded from ghcr.io, not from the build Mac's Homebrew, whose builds target the build
+   Mac's own macOS. Resolves the bottles' `@@HOMEBREW_PREFIX@@` load paths, rewrites the install
+   names to `@loader_path`, removes the rpaths, re-signs each file ad hoc (`codesign -f -s -`)
+   and adds a fontconfig file pointing at macOS's fonts.
 5. Adds the `wrappers/` (`bin/node`, `python3`, `gcloud`, `pdftoppm`, `pdfinfo`,
    `harness-slides`; `env.sh` also sets `HARNESS_SLIDES_ROOT` to the bundle's runtime).
 6. Copies Harness Brand into `harness-brand/` without its installed `rebrand/.venv`,
@@ -63,8 +66,11 @@ The build:
    requirements (bundled Python 3.12, macOS arm64, binary only) into `wheels/`. `bundle.json`
    records the Harness Brand version, the brands' `VERSION` and Git commit, and each wheel's sha256.
 7. License texts and `THIRD_PARTY_NOTICES.md`, `install.sh` and `README.txt`.
-8. Self-checks with nothing from this Mac on PATH: each tool runs, no Poppler file refers to
-   Homebrew, offline guidance starts succeed both ways, the bundled Harness Brand runs and finds
+8. Replaces every symbolic link with a copy of its file (drops npm's `.bin` link and gcloud's
+   test-certificate links), since shared and network folders cannot copy links. Checks that
+   every binary and library in the payload supports macOS 15 (`MIN_MACOS`; `install.sh` refuses
+   older versions). Self-checks with nothing from this Mac on PATH: each tool runs, no Poppler
+   file refers to Homebrew, offline guidance starts succeed both ways, the bundled Harness Brand runs and finds
    every brand usable, and the rebranding requirements install offline from `wheels/`. Then zips
    with `ditto`.
 
@@ -78,9 +84,11 @@ Edit `versions.env`: change the version, URL and sha256 together.
 - gcloud: download `google-cloud-cli-<version>-darwin-arm.tar.gz` and run `shasum -a 256` on it.
 - LibreOffice: pick the version under `https://download.documentfoundation.org/libreoffice/stable/`, take the
   `mac/aarch64/LibreOffice_<v>_MacOS_aarch64.dmg` URL and the sha256 from `<URL>.sha256`, and set its size in MB.
-- Poppler: `brew upgrade poppler` on the build Mac, then set `POPPLER_VERSION` to the new
-  `Cellar/poppler/<version>` (the build stops while they differ). `bundle.json` records the
-  version and the sha256 of every shipped Poppler binary and library (`popplerFiles`).
+- Poppler: run the build with `--update-poppler`. It pins Homebrew's current `arm64_sequoia`
+  bottle of Poppler and of each library it loads in `poppler-bottles.json` (version, URL,
+  sha256, license, source). Check the diff, commit the file and build again: a normal build
+  uses only the pinned bottles. `bundle.json` records the bottles (`popplerBottles`) and the
+  sha256 of every shipped Poppler binary and library (`popplerFiles`).
 
 `bundle.json`'s `builtAt` is the source commit's time (or `SOURCE_DATE_EPOCH`), so rebuilding a
 commit records the same manifest; the zip itself is not byte-reproducible.
@@ -123,6 +131,22 @@ when `soffice` is not on PATH (setting `HARNESS_SOFFICE` and adding its folder t
 ./install.sh --libreoffice # download and install LibreOffice without asking (--no-libreoffice: skip it)
 ./uninstall.sh --remove-libreoffice  # also remove a LibreOffice the install added, without asking
 ```
+
+It runs on macOS 15 or later (uninstall on any version).
+
+### An earlier Harness Slides
+
+`install.sh` replaces a Harness Slides that the repository installer set up, of any version,
+without asking: the shared runtime `~/Library/Application Support/Harness Slides` and each
+`harness-slides` entry in `~/.claude/skills`, `~/.agents/skills`, `~/.cursor/skills` and
+`$CODEX_HOME/skills` that links into it or is a copied skill folder (its `SKILL.md` says `name:
+harness-slides`). It lists them before changing anything, and once the bundle is copied it moves
+the folders to the Trash (deleting them if the Trash cannot be written: they hold only installed
+program files) and removes the links. `~/.local/share/harness-slides` (previews, the Drive preview
+pool) and `~/.harness-slides-images` are the runtime's own data and are kept. Any other
+`~/.claude/skills/harness-slides` (a link elsewhere, a development checkout) still gets the
+`Replace it?` question. Uninstall cannot put the earlier install back; reinstall it with the
+repository installer.
 
 ### LibreOffice
 
