@@ -70,4 +70,14 @@ Remove: ./uninstall.sh (in this folder). It removes what install.sh set up and p
 replaced: earlier skill links, a Harness Brand you had installed, its brands-folder setting. Add
 --restore-previous to also put back a harness-slides skill folder the install had moved aside.
 It asks before removing a LibreOffice the install added (--remove-libreoffice: without asking).
+If something goes wrong
+  Every run of install.sh (and uninstall.sh) keeps a log in ~/Library/Logs/Harness Slides
+  (install-<date>-<time>.log; the newest 10 are kept). A run that fails ends with a short
+  summary: the step, the error and the log's name, whose path it copies to the clipboard.
+  To collect a report on this Mac and the install without changing anything, run:
+    ./install.sh --diagnose
+  It writes diagnose-<date>-<time>.log in the same folder. Send that file, and the latest
+  install log, to whoever gave you Harness Slides. The logs write your home folder as ~ and
+  never hold Google tokens, passwords or account names.
+
 Third-party licenses: THIRD_PARTY_NOTICES.md

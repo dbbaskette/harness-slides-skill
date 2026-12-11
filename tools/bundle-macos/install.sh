@@ -14,13 +14,15 @@
 #                              also put back a harness-slides folder an earlier --force moved aside
 #   ./uninstall.sh --remove-libreoffice
 #                              also remove LibreOffice if this install added it (otherwise it asks; no terminal: kept)
+#   ./install.sh --diagnose    change nothing: write a report on this Mac and the install, to send when asking for help
 #
 # It also installs Harness Brand with its own installer, the brand shortcut skills and the bundled brands folder,
 # asking first when another Harness Brand or brands folder is set up (--force: without asking).
 # It changes nothing else: no shell startup files, no system settings, no other skill installs.
+# Every run keeps a log in ~/Library/Logs/Harness Slides; when a run fails, send the file it names.
 set -euo pipefail
 
-skip_login=0 force=0 uninstall=0 restore_previous=0 libreoffice=ask remove_libreoffice=0
+skip_login=0 force=0 uninstall=0 restore_previous=0 libreoffice=ask remove_libreoffice=0 diagnose=0
 for arg in "$@"; do
   case "$arg" in
     --skip-login) skip_login=1 ;;
@@ -30,28 +32,380 @@ for arg in "$@"; do
     --libreoffice) libreoffice=yes ;;
     --no-libreoffice) libreoffice=no ;;
     --remove-libreoffice) remove_libreoffice=1 ;;
-    -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --diagnose) diagnose=1 ;;
+    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
+run_kind=install
+if [ "$diagnose" = 1 ]; then run_kind=diagnose; elif [ "$uninstall" = 1 ]; then run_kind=uninstall; fi
+run_args="$*"
+tty_in=no tty_out=no
+if [ -t 0 ]; then tty_in=yes; fi
+if [ -t 1 ]; then tty_out=yes; fi
 
 say() { printf '%s\n' "$*"; }
-step() { printf '\n==> %s\n' "$*"; }
-die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+# A heading on screen; the log keeps it as the step a failure summary names.
+step() { current_step="$*"; printf '\n==> %s\n' "$*"; }
+die() { fail_why="$*"; printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+# ---- The run's log ------------------------------------------------------------------------------------------------
+# Every run writes ~/Library/Logs/Harness Slides/install-<time>.log (--diagnose: diagnose-<time>.log), folder 700 and
+# file 600, keeping the newest 10 of each. It starts with facts about this Mac and what is installed, then holds all
+# the run prints, stdout and stderr, each line timestamped (" !": stderr; " #": written to the log only).
+# How: /usr/bin/perl reads the script's stdout and stderr from two named pipes and copies every byte to the terminal as
+# it arrives (a prompt with no newline shows at once; stdin stays the terminal, so `read` and [ -t 0 ] work as before),
+# and the same text, by line, to the log. Exit codes stay the script's own: perl sits in no pipeline the script tests.
+# On stdout, text between \001 and \002 goes to the log only, and \005 asks perl to answer on a third pipe once all
+# before it is on screen (log_sync, before a command that writes to the terminal itself). As each line is written,
+# home folder paths become ~ and tokens, credentials and email addresses are removed. When the folder cannot be written
+# the run goes on without a log, and says so; without perl the log holds the header and notes only.
+# A failure (die, a command that fails under set -e, Ctrl-C) ends with a summary naming the step, the error, the last
+# output and the log, whose path is copied to the clipboard. The EXIT trap is log_finish: the cleanup and rollback
+# handlers of the steps below are set as exit_hook, which it runs first.
+log_dir="${HOME:-}/Library/Logs/Harness Slides"
+log_file="" log_shown="" log_home_real="" log_on=0 log_pid="" current_step="Starting" fail_why="" exit_hook=""
+err_cmd="" err_status="" err_line=""
+log_perl() {
+  cat <<'PERL'
+use strict; use POSIX qw(strftime); use IO::Handle; use IO::Select;
+my $mode = shift @ARGV; my ($dir, $log) = $mode eq 'filter' ? (shift @ARGV, shift @ARGV) : ();
+my @homes = sort { length($b) <=> length($a) } grep { length($_) > 1 } @ARGV;
+sub redact {
+  my ($s) = @_;
+  for my $h (@homes) { $s =~ s/\Q$h\E(?![A-Za-z0-9._-])/~/g; }
+  $s =~ s/"?\b(?:refresh_token|access_token|id_token|client_secret|private_key|password)\b"?\s*[:=]\s*(?:"[^"]*"|[^\s,}]+)/[credential removed]/gi;
+  $s =~ s/\b(?:refresh_token|access_token|id_token|client_secret|private_key)\b/[credential field]/gi;
+  $s =~ s/ya29\.[A-Za-z0-9._-]*/[token removed]/g;
+  $s =~ s{1//[A-Za-z0-9_-]{20,}}{[token removed]}g;
+  $s =~ s/[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b/[email]/g;
+  return $s;
+}
+if ($mode eq 'redact') { binmode STDIN; binmode STDOUT; print redact($_) while <STDIN>; exit 0; }
+$SIG{$_} = 'IGNORE' for qw(INT TERM HUP PIPE QUIT TSTP);
+open(my $out, '<', "$dir/out") or exit 1;
+open(my $err, '<', "$dir/err") or exit 1;
+open(my $ack, '>', "$dir/ack") or exit 1;
+open(my $lf, '>>', $log) or exit 1;
+binmode $_ for $out, $err, $ack, $lf, \*STDOUT, \*STDERR;
+$ack->autoflush(1); $lf->autoflush(1);
+sub put { my ($fh, $data) = @_; while (length $data) { my $n = syswrite($fh, $data); last unless $n; substr($data, 0, $n) = ''; } }
+my %part = (o => '', e => '', n => ''); my %tag = (o => ' ', e => '!', n => '#');
+sub line { print $lf strftime('%H:%M:%S', localtime) . " $tag{$_[0]} " . redact($_[1]) . "\n"; }
+sub take {
+  my ($k, $data) = @_;
+  $part{$k} .= $data;
+  while ($part{$k} =~ s/\A([^\n]*)\n//) {
+    my $text = $1;
+    for my $o (grep { $_ ne $k && length $part{$_} } qw(o e n)) { line($o, $part{$o}); $part{$o} = ''; }
+    line($k, $text);
+  }
+}
+my $quiet = 0;
+sub from_out {
+  for my $p (split /([\x01\x02\x05])/, $_[0]) {
+    next if $p eq '';
+    if ($p eq "\x01") { $quiet = 1 } elsif ($p eq "\x02") { $quiet = 0 } elsif ($p eq "\x05") { put($ack, "s\n") }
+    elsif ($quiet) { take('n', $p) } else { put(\*STDOUT, $p); take('o', $p) }
+  }
+}
+put($ack, "ready\n");
+my $sel = IO::Select->new($out, $err);
+while ($sel->count) {
+  for my $fh (sort { fileno($a) <=> fileno($b) } $sel->can_read) {
+    my $n = sysread($fh, my $chunk, 65536);
+    if (!defined $n) { next if $!{EINTR} || $!{EAGAIN}; $sel->remove($fh); next; }
+    if ($n == 0) { $sel->remove($fh); next; }
+    if (fileno($fh) == fileno($out)) { from_out($chunk) } else { put(\*STDERR, $chunk); take('e', $chunk) }
+  }
+}
+for my $k (qw(o e n)) { line($k, $part{$k}) if length $part{$k}; }
+close $lf; put($ack, "bye\n");
+PERL
+}
+# Copies stdin to stdout with home paths as ~ and tokens, credentials and email addresses removed.
+log_redact() {
+  if [ -x /usr/bin/perl ]; then /usr/bin/perl -e "$(log_perl)" redact "$HOME" "$log_home_real"
+  else awk -v h="$HOME" '{ out = ""; while (length(h) > 1 && (i = index($0, h)) > 0) { out = out substr($0, 1, i - 1) "~"; $0 = substr($0, i + length(h)) } print out $0 }'
+  fi
+}
+# A home path as the user reads it (~/…).
+tilde() { local s="$1" t='~'; if [ -n "${HOME:-}" ] && [ ${#HOME} -gt 1 ]; then s="${s//"$HOME"/$t}"; fi; printf '%s' "$s"; }
+# Creates the log file for this run (install or diagnose) and drops the oldest beyond 10. False when it cannot.
+log_start() {
+  local kind="$1" stamp file all n
+  [ -n "${HOME:-}" ] && [ -d "$HOME" ] || return 1
+  log_home_real="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
+  ( umask 077 && mkdir -p "$log_dir" ) 2>/dev/null || return 1
+  chmod 700 "$log_dir" 2>/dev/null || true
+  stamp="$(date '+%Y%m%d-%H%M%S')"
+  file="$log_dir/$kind-$stamp.log"
+  if [ -e "$file" ]; then file="$log_dir/$kind-$stamp-$$.log"; fi
+  ( umask 077 && : > "$file" ) 2>/dev/null || return 1
+  chmod 600 "$file" 2>/dev/null || true
+  log_file="$file" log_shown="$(tilde "$file")"
+  all="$(ls -1 "$log_dir" 2>/dev/null | grep -E "^$kind-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.log\$" | sort || true)"
+  n="$(printf '%s\n' "$all" | grep -c . || true)"
+  if [ "$n" -gt 10 ]; then
+    printf '%s\n' "$all" | head -n "$((n - 10))" | while IFS= read -r file; do rm -f "$log_dir/$file"; done
+  fi
+  return 0
+}
+# Sends the script's stdout and stderr through the perl copier (see above). False when it cannot (the run goes on).
+log_capture() {
+  local d ready=""
+  [ -n "$log_file" ] && [ -x /usr/bin/perl ] || return 1
+  d="$(mktemp -d "${TMPDIR:-/tmp}/harness-slides-log.XXXXXX" 2>/dev/null)" || return 1
+  if ! mkfifo "$d/out" "$d/err" "$d/ack" 2>/dev/null; then rm -rf "$d"; return 1; fi
+  # Held read-write, so neither side's open waits for the other; perl answers "ready" once it has its ends open.
+  exec 5<>"$d/out" 6<>"$d/err" 9<>"$d/ack"
+  /usr/bin/perl -e "$(log_perl)" filter "$d" "$log_file" "$HOME" "$log_home_real" 5>&- 6>&- 9>&- </dev/null &
+  log_pid=$!
+  if IFS= read -r -t 5 ready <&9 && [ "$ready" = ready ]; then
+    exec 7>&1 8>&2 1>"$d/out" 2>"$d/err" 5>&- 6>&-
+    log_on=1
+  else
+    kill "$log_pid" 2>/dev/null || true
+    exec 5>&- 6>&- 9<&-
+    log_pid=""
+  fi
+  rm -rf "$d"
+  [ "$log_on" = 1 ]
+}
+# Waits until all printed so far is on screen.
+log_sync() { local r; if [ "$log_on" = 1 ]; then printf '\005'; IFS= read -r -t 5 r <&9 || true; fi; return 0; }
+# A line (or lines) for the log only.
+note() {
+  if [ "$log_on" = 1 ]; then printf '\001%s\n\002' "$*"
+  elif [ -n "$log_file" ]; then printf '%s # %s\n' "$(date '+%H:%M:%S')" "$*" | log_redact >> "$log_file" 2>/dev/null || true
+  fi
+  return 0
+}
+# A step that has no heading on screen: named in the log and in a failure summary.
+log_step() { current_step="$*"; note "-- $*"; }
+# Runs a command on the terminal itself, not through the log (gcloud's sign-in, which shows the Google account).
+tty_run() {
+  local rc=0
+  if [ "$log_on" != 1 ]; then "$@"; return; fi
+  note "Run in the terminal, its output not logged: ${1##*/} ${2:-} ${3:-}"
+  log_sync
+  "$@" >&7 2>&8 || rc=$?
+  note "exit status $rc"
+  return "$rc"
+}
+# Restores the terminal and waits (up to 5 s) for perl to finish writing the log.
+log_stop() {
+  local line
+  [ "$log_on" = 1 ] || return 0
+  log_on=0
+  exec 1>&7 2>&8 7>&- 8>&-
+  while IFS= read -r -t 5 line <&9; do [ "$line" != bye ] || break; done
+  exec 9<&-
+  kill "$log_pid" 2>/dev/null || true
+  wait "$log_pid" 2>/dev/null || true
+}
+# Copies the log's path to the clipboard; true when it did. HARNESS_BUNDLE_NO_CLIPBOARD (for tests) leaves it alone.
+log_clip() { [ -n "$log_file" ] && [ -z "${HARNESS_BUNDLE_NO_CLIPBOARD:-}" ] && command -v pbcopy >/dev/null 2>&1 && printf '%s' "$log_file" | pbcopy >/dev/null 2>&1; }
+# The output of the failing step (its last 15 lines), or the last 15 lines when it had no heading on screen.
+log_tail() {
+  local heading
+  heading="$(printf '==> %s\n' "$current_step" | log_redact)"
+  awk -v step="$heading" '
+    { if ($0 !~ /^[0-9][0-9]:[0-9][0-9]:[0-9][0-9] [ !] /) next; t = substr($0, 12); if (t ~ /^[[:space:]]*$/) next }
+    t == step { ns = 0; insec = 1; found = 1; next }
+    substr(t, 1, 4) == "==> " { insec = 0 }
+    insec { sec[++ns] = t }
+    { all[++na] = t }
+    END {
+      if (found && ns) { s = ns > 15 ? ns - 14 : 1; for (i = s; i <= ns; i++) print sec[i] }
+      else { s = na > 15 ? na - 14 : 1; for (i = s; i <= na; i++) print all[i] }
+    }' "$log_file" 2>/dev/null || true
+}
+# The EXIT trap: the current step's own handler (exit_hook) first, then the log is finished and, after a failure, the
+# summary printed (and added to the log).
+log_finish() {
+  local status="$1" hook="$exit_hook" block lines clip=""
+  set +e
+  trap - ERR
+  exit_hook=""
+  if [ -n "$hook" ]; then "$hook"; fi
+  if [ "$status" != 0 ] && [ -z "$fail_why" ]; then
+    if [ "$status" = 130 ] || [ "$status" = 143 ]; then fail_why="the run was stopped (Ctrl-C, or the Terminal window closed)"
+    elif [ -n "$err_cmd" ]; then fail_why="this command failed with exit status $err_status (install.sh line $err_line): $err_cmd"
+    else fail_why="install.sh stopped with exit status $status"; fi
+  fi
+  if [ "$status" != 0 ]; then note "Exit status $status. $fail_why"; else note "Exit status 0"; fi
+  log_stop
+  if [ "$status" = 0 ]; then
+    if [ -n "$log_file" ]; then
+      if grep -q '^[0-9:]\{8\} [ !] .*WARNING' "$log_file" 2>/dev/null; then
+        log_clip && clip=" (path copied to the clipboard)"
+        printf '\nThe warnings above are in the log: %s%s\nIf Harness Slides does not work, send that file to whoever gave you Harness Slides.\n' "$log_shown" "$clip"
+      else
+        printf '\nLog: %s\n' "$log_shown"
+      fi
+    fi
+    exit 0
+  fi
+  # The die message is the Error line already.
+  lines="$( [ -n "$log_file" ] && log_tail | grep -vxF -- "ERROR: $(printf '%s' "$fail_why" | log_redact)" | sed 's/^/  /' )"
+  if [ -n "$log_file" ]; then log_clip && clip=" (copied to the clipboard)"; fi
+  block="$(
+    printf 'Harness Slides %s failed\n' "$run_kind"
+    printf 'Step: %s\n' "$(tilde "$current_step")"
+    printf 'Error: %s\n' "$(tilde "$fail_why")"
+    if [ -n "$lines" ]; then printf 'Last output:\n%s\n' "$lines"; fi
+    if [ -n "$log_file" ]; then
+      printf 'Full log: %s%s\n' "$log_shown" "$clip"
+      printf 'Send that file to whoever gave you Harness Slides.\n'
+    else
+      printf 'No log was saved (%s could not be written). Send a screenshot of this window instead.\n' "$(tilde "$log_dir")"
+    fi
+  )"
+  printf '\n%s\n' "$block" >&2
+  if [ -n "$log_file" ]; then printf '%s\n' "$block" | sed 's/^/--:--:-- # /' | log_redact >> "$log_file" 2>/dev/null; fi
+  exit "$status"
+}
+# Writes what function $1 prints (stdout and stderr) to the log only; it runs in a subshell and never stops the run.
+log_block() {
+  if [ "$log_on" = 1 ]; then printf '\001'; ( set +eu; trap - ERR; "$1" ) 2>&1 </dev/null || true; printf '\002'
+  elif [ -n "$log_file" ]; then ( set +eu; trap - ERR; "$1" ) 2>&1 </dev/null | log_redact >> "$log_file" 2>/dev/null || true
+  fi
+  return 0
+}
+
+# ---- Facts for the log header and --diagnose (read only: nothing here changes anything) ----------------------------
+# A top-level string field of a bundle.json (written by build.mjs with two-space indentation).
+json_field() { sed -n "s/^  \"$1\": *\"\\([^\"]*\\)\".*/\\1/p" "$2" 2>/dev/null | head -1; }
+# Free space and the volume of a path: "<free> free of <size> on <mount point> (<type and options>)".
+volume_of() {
+  local line mp opts
+  line="$(df -k "$1" 2>/dev/null | tail -1)"
+  [ -n "$line" ] || { printf 'unknown (df failed)'; return; }
+  mp="$(printf '%s\n' "$line" | awk '{ m = $9; for (i = 10; i <= NF; i++) m = m " " $i; print m }')"
+  opts="$(mount 2>/dev/null | awk -v m="$mp" 'index($0, " on " m " (") { sub(/.* \(/, ""); sub(/\)$/, ""); print; exit }')"
+  printf '%s\n' "$line" | awk -v mp="$mp" -v o="${opts:-type unknown}" '{ printf "%.1f GB free of %.1f GB on %s (%s)", $4 / 1048576, $2 / 1048576, mp, o }'
+}
+# "yes (by <app>)" when the file carries the download quarantine flag, else "no".
+quarantine_of() {
+  local q
+  if q="$(xattr -p com.apple.quarantine "$1" 2>/dev/null)" && [ -n "$q" ]; then
+    printf 'yes (set by %s)' "$(printf '%s' "$q" | cut -d';' -f3)"
+  elif [ -e "$1" ]; then printf 'no'; else printf 'n/a (missing)'; fi
+}
+# The skill entries in a skills folder: links with their targets, folders and files marked.
+list_skills() {
+  local dir="$1" item any=0
+  if [ ! -d "$dir" ]; then printf '  %s: no such folder\n' "$dir"; return; fi
+  printf '  %s:\n' "$dir"
+  for item in "$dir"/* "$dir"/.[!.]*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    any=1
+    if [ -L "$item" ]; then printf '    %s -> %s%s\n' "${item##*/}" "$(readlink "$item")" "$([ -e "$item" ] || printf ' (broken)')"
+    elif [ -d "$item" ]; then printf '    %s (folder%s)\n' "${item##*/}" "$(grep -q '^name: *harness-slides *$' "$item/SKILL.md" 2>/dev/null && printf ', a harness-slides skill')"
+    else printf '    %s (file)\n' "${item##*/}"; fi
+  done
+  [ "$any" = 1 ] || printf '    (empty)\n'
+}
+# This Mac, this folder and how the installer was started.
+log_facts_system() {
+  local v name b rosetta=unknown hw=no
+  case "$(sysctl -n sysctl.proc_translated 2>/dev/null)" in 1) rosetta=yes ;; 0) rosetta=no ;; esac
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then hw=yes; fi
+  printf 'Harness Slides install.sh: %s\n' "$run_kind"
+  printf 'Started: %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+  printf 'Options: %s\n' "${run_args:-(none)}"
+  printf 'This folder: %s\n' "$here"
+  b="$here/payload/bundle.json"
+  if [ -f "$b" ]; then printf "This folder's bundle: %s, commit %s, built %s\n" "$(json_field version "$b")" "$(json_field commit "$b")" "$(json_field builtAt "$b")"
+  else printf "This folder's bundle: none (no payload/bundle.json)\n"; fi
+  printf 'macOS: %s (build %s)\n' "$(sw_vers -productVersion 2>/dev/null)" "$(sw_vers -buildVersion 2>/dev/null)"
+  printf 'Chip: %s, %s; running under Rosetta: %s; arm64 hardware: %s\n' "$(uname -m)" "$(sysctl -n machdep.cpu.brand_string 2>/dev/null || echo unknown)" "$rosetta" "$hw"
+  printf 'Shell: bash %s; login shell %s; terminal app %s; stdin a terminal: %s; stdout a terminal: %s\n' "$BASH_VERSION" "${SHELL:-unset}" "${TERM_PROGRAM:-unknown}" \
+    "$tty_in" "$tty_out"
+  if [ -n "${HOME:-}" ]; then printf 'Home volume: %s\n' "$(volume_of "$HOME")"; fi
+  printf "This folder's volume: %s\n" "$(volume_of "$here")"
+  case "$here" in
+    */Library/Mobile\ Documents/*|*/Library/CloudStorage/*|*/Dropbox/*|*/OneDrive*|*/Google\ Drive/*|*/Box/*) printf 'This folder is in a cloud-synced folder: yes\n' ;;
+    /Volumes/*) printf 'This folder is on another volume (/Volumes): yes\n' ;;
+  esac
+  printf 'Download quarantine flag: install.sh %s; payload node %s\n' "$(quarantine_of "$here/install.sh")" "$(quarantine_of "$here/payload/vendor/node/bin/node")"
+  printf 'Environment the installer reads:%s\n' "$(compgen -e | grep -qE '^(HARNESS_[A-Za-z0-9_]*|CLOUDSDK_CONFIG|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME)$' || printf ' none set')"
+  for name in $(compgen -e | grep -E '^(HARNESS_[A-Za-z0-9_]*|CLOUDSDK_CONFIG|CODEX_HOME|CLAUDE_CONFIG_DIR|XDG_CONFIG_HOME)$' | sort); do
+    case "$name" in
+      *KEY*|*TOKEN*|*SECRET*|*PASS*|*CRED*|*AUTH*|*COOKIE*) printf '  %s is set (value not logged)\n' "$name" ;;
+      *) eval "v=\"\${$name}\""; printf '  %s=%s\n' "$name" "$v" ;;
+    esac
+  done
+}
+# What is installed: the bundle, its record, earlier installs, Harness Brand, skill links, tools it may use.
+log_facts_installs() {
+  local item b v dir clt
+  printf 'Installed bundle (%s): ' "$dest"
+  if [ -f "$dest/bundle.json" ]; then printf '%s, commit %s, built %s\n' "$(json_field version "$dest/bundle.json")" "$(json_field commit "$dest/bundle.json")" "$(json_field builtAt "$dest/bundle.json")"
+  elif [ -e "$dest" ]; then printf 'a folder without bundle.json\n'
+  else printf 'none\n'; fi
+  if [ -f "$state_file" ]; then printf 'Install record (%s):\n' "$state_file"; sed 's/^/  /' "$state_file"
+  elif [ -f "$dest/install-state" ]; then printf 'Install record (older place, %s):\n' "$dest/install-state"; sed 's/^/  /' "$dest/install-state"
+  else printf 'Install record: none\n'; fi
+  for item in "$staging_prefix"* "$previous_prefix"* "$replaced_prefix"* "$aside_prefix"*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    printf 'Left by an earlier run: %s%s\n' "$item" "$([ -f "$item/done" ] && printf ' (done)')"
+  done
+  printf 'Earlier repository-installed Harness Slides (%s): ' "$parent/Harness Slides"
+  if [ -L "$parent/Harness Slides/current" ]; then
+    printf 'current -> %s, version %s\n' "$(readlink "$parent/Harness Slides/current")" "$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$parent/Harness Slides/current/package.json" 2>/dev/null | head -1)"
+  elif [ -e "$parent/Harness Slides" ]; then printf 'present (no current link)\n'; else printf 'none\n'; fi
+  printf 'Harness Brand (%s): ' "$hb_shared"
+  if [ -e "$hb_current" ] || [ -L "$hb_current" ]; then
+    printf 'current -> %s, version %s\n' "$(readlink "$hb_current" 2>/dev/null)" "$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$hb_current/package.json" 2>/dev/null | head -1)"
+    [ -d "$hb_shared/versions" ] && printf '  versions: %s\n' "$(ls -1 "$hb_shared/versions" 2>/dev/null | tr '\n' ' ')"
+    printf '  rebranding venv: %s\n' "$([ -x "$hb_current/rebrand/.venv/bin/python3" ] && echo present || echo missing)"
+  elif [ -e "$hb_shared" ]; then printf 'folder present, no current link\n'; else printf 'none\n'; fi
+  printf 'Harness Brand brands folder setting (%s): %s\n' "$hb_pointer" "$(if [ -f "$hb_pointer" ]; then head -1 "$hb_pointer"; else echo none; fi)"
+  printf 'Skill folders:\n'
+  for dir in "$HOME/.claude/skills" "$HOME/.agents/skills" "$HOME/.cursor/skills" "$codex_home/skills" ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR/skills"}; do list_skills "$dir"; done
+  clt="$(pkgutil --pkg-info=com.apple.pkg.CLTools_Executables 2>/dev/null | sed -n 's/^version: //p')"
+  printf 'Xcode Command Line Tools: %s; xcode-select -p: %s\n' "$(if [ -n "$clt" ]; then echo "installed, version $clt"; else echo 'not installed'; fi)" "$(/usr/bin/xcode-select -p 2>/dev/null || echo 'none set')"
+  printf 'Homebrew: %s\n' "$(for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && printf '%s ' "$b"; done; command -v brew >/dev/null 2>&1 || printf '(not on PATH)')"
+  v="${CLOUDSDK_CONFIG:-$config_home/gcloud}"
+  if [ -d "$v" ]; then printf 'Google Cloud CLI settings (%s): present; credential files: %s\n' "$v" "$([ -e "$v/credentials.db" ] || [ -e "$v/legacy_credentials" ] && echo present || echo none)"
+  else printf 'Google Cloud CLI settings (%s): none\n' "$v"; fi
+  for item in "${HARNESS_BUNDLE_APPS_DIR:-/Applications}/LibreOffice.app" "$HOME/Applications/LibreOffice.app"; do
+    if [ -d "$item" ]; then printf 'LibreOffice: %s, version %s\n' "$item" "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$item/Contents/Info.plist" 2>/dev/null || echo unknown)"
+    else printf 'LibreOffice: not in %s\n' "${item%/*}"; fi
+  done
+  printf 'soffice on PATH: %s\n' "$(command -v soffice 2>/dev/null || echo no)"
+}
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+if [ "$run_kind" != diagnose ]; then
+  if log_start install; then
+    log_capture || note "Command output is not in this log: /usr/bin/perl, which copies it here, did not start."
+  else
+    say "Note: could not write a log in $(tilde "$log_dir"); carrying on without one."
+  fi
+  # Failures are recorded for the summary: the failing command (ERR, inherited by functions with errtrace), a die
+  # message, or a stop (INT/TERM; replaced below by one that also cleans up).
+  set -o errtrace
+  trap 'err_status=$? err_cmd="$BASH_COMMAND" err_line=$LINENO' ERR
+  trap 'log_finish $?' EXIT
+  trap 'fail_why="the run was stopped (Ctrl-C, or the Terminal window closed)"; exit 130' INT TERM
+  log_block log_facts_system
+fi
 
 [ "$(uname -s)" = Darwin ] || die "This bundle is for macOS only."
 arch="$(uname -m)"
-if [ "$arch" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
+if [ "$diagnose" != 1 ] && [ "$arch" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
   die "This bundle is for Apple Silicon (arm64) Macs only; this Mac reports $arch."
 fi
 # The bundled tools are built for macOS 15 or later (MIN_MACOS in build.mjs). Uninstalling works on any version.
 macos="$(sw_vers -productVersion 2>/dev/null || echo 0)"
-if [ "$uninstall" != 1 ] && [ "${macos%%.*}" -lt 15 ] 2>/dev/null; then
+if [ "$uninstall" != 1 ] && [ "$diagnose" != 1 ] && [ "${macos%%.*}" -lt 15 ] 2>/dev/null; then
   die "This bundle needs macOS 15 (Sequoia) or later; this Mac has macOS $macos. Update macOS in System Settings > General > Software Update, then run ./install.sh again."
 fi
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "HOME is not set to a folder."
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 parent="$HOME/Library/Application Support"
 dest="$parent/Harness Slides Bundle"
 skills="$HOME/.claude/skills"
@@ -84,6 +438,179 @@ if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR/skills" != "$HOME/.c
 maybe_created=("$HOME/.claude/skills" "$HOME/.claude" "$codex_home/skills" "$codex_home" "$config_home/harness-brand" "$config_home")
 hb_reinstall_hint="node \"$hb_current/scripts/install-mac.mjs\" --yes"
 tab="$(printf '\t')"
+
+# ---- --diagnose: a report for whoever supports this install. It changes nothing ------------------------------------
+# The header facts, then the installed bundle's own checks: its bundle.json, each tool, harness-slides version and
+# doctor, Harness Brand's doctor and brands (ids only), Poppler, the Google Cloud CLI (its version, and whether anyone is
+# signed in: never the account), and imports with the bundled node and Python and Harness Brand's venv. The tools run in
+# a temporary folder with no Python bytecode written and gcloud's file logging, metadata-server and update checks off;
+# gcloud gets a temporary settings folder, and a private copy of its own to say whether someone is signed in.
+diag_summary="" diag_problems=""
+diag_sum() { diag_summary="$diag_summary
+  $*"; printf 'SUMMARY: %s\n' "$*"; }
+diag_problem() { diag_problems="$diag_problems
+  - $*"; printf 'PROBLEM: %s\n' "$*"; }
+# Runs one check, printing "ok name: first line" or "FAILED name (exit N)" and its last lines; its exit status.
+diag_run() {
+  local name="$1" out rc=0; shift
+  out="$("$@" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ]; then printf '  ok      %s: %s\n' "$name" "$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | head -1 | cut -c1-160)"
+  else printf '  FAILED  %s (exit %s):\n' "$name" "$rc"; printf '%s\n' "$out" | tail -8 | sed 's/^/          /'; fi
+  return "$rc"
+}
+diag_report() {
+  local b="$dest/bundle.json" bin="$dest/bin" work gcfg greal out rc bad="" n
+  printf '\n== Installed bundle\n'
+  if [ ! -f "$b" ]; then
+    printf 'Not installed: no %s\n' "$b"
+    diag_sum "Installed bundle: none"
+    if [ -f "$here/payload/bundle.json" ]; then diag_sum "This folder holds Harness Slides $(json_field version "$here/payload/bundle.json"), not installed yet"; fi
+    if [ -e "$dest" ]; then diag_problem "$dest exists but has no bundle.json (an install that did not finish?)"; fi
+    if [ -e "$hb_current" ] || [ -L "$hb_current" ]; then diag_sum "Harness Brand is installed (see the log), without this bundle"; fi
+    return 0
+  fi
+  diag_sum "Installed bundle: $(json_field version "$b") (commit $(json_field commit "$b" | cut -c1-12))"
+  if ! "$dest/vendor/node/bin/node" -e '
+const fs = require("fs"), path = require("path"), [file, dest] = process.argv.slice(1), b = JSON.parse(fs.readFileSync(file, "utf8"));
+console.log(`version ${b.version}, commit ${b.commit}, built ${b.builtAt}`);
+console.log(`node ${b.node}, python ${b.python}, gcloud ${b.gcloud}, poppler ${b.poppler}, LibreOffice pin ${(b.libreoffice || {}).version}`);
+if (b.brands) console.log(`brands ${(b.brands.ids || []).join(", ")}; shortcuts ${(b.brands.shortcuts || []).join(", ")}`);
+const c = b.components || {};
+if (!Object.keys(c).length) console.log("components: none listed (a bundle before 1.7.0)");
+for (const [p, v] of Object.entries(c)) console.log(`  ${p}: ${(v.bytes / 1048576).toFixed(1)} MB, ${v.files} files, sha256 ${String(v.sha256).slice(0, 12)}, ${fs.existsSync(path.join(dest, p)) ? "present" : "MISSING"}`);
+' "$b" "$dest" 2>&1; then
+    diag_problem "The bundled node does not run"
+  fi
+  if grep -q 'MISSING' <<EOF
+$("$dest/vendor/node/bin/node" -e 'const fs = require("fs"), path = require("path"), [f, d] = process.argv.slice(1); for (const p of Object.keys(JSON.parse(fs.readFileSync(f, "utf8")).components || {})) if (!fs.existsSync(path.join(d, p))) console.log("MISSING " + p);' "$b" "$dest" 2>/dev/null)
+EOF
+  then diag_problem "Parts of the installed bundle are missing (see the component list)"; fi
+  printf 'Download quarantine flag on the installed node: %s\n' "$(quarantine_of "$dest/vendor/node/bin/node")"
+  printf 'Claude Code skill link %s: %s\n' "$link" "$(if [ -L "$link" ]; then readlink "$link"; elif [ -e "$link" ]; then echo 'a folder or file, not a link'; else echo none; fi)"
+  if [ "$(link_target_now)" != "$runtime" ]; then diag_problem "$link does not lead to this bundle's runtime"; fi
+
+  work="$(mktemp -d "${TMPDIR:-/tmp}/harness-slides-diagnose.XXXXXX")" || work=/tmp
+  gcfg="$work/gcloud-settings"; mkdir -p "$gcfg"
+  greal="${CLOUDSDK_CONFIG:-$config_home/gcloud}"
+  cd "$work" || true
+  export CLOUDSDK_CORE_DISABLE_FILE_LOGGING=1 CLOUDSDK_CORE_CHECK_GCE_METADATA=false CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK=1
+  export CLOUDSDK_CORE_DISABLE_USAGE_REPORTING=true CLOUDSDK_CORE_DISABLE_PROMPTS=1 PYTHONDONTWRITEBYTECODE=1
+
+  printf '\n== Bundled tools\n'
+  diag_run node "$bin/node" --version || bad="$bad node"
+  diag_run python3 "$bin/python3" --version || bad="$bad python3"
+  diag_run gcloud env CLOUDSDK_CONFIG="$gcfg" "$bin/gcloud" version || bad="$bad gcloud"
+  diag_run pdftoppm "$bin/pdftoppm" -v || bad="$bad pdftoppm"
+  diag_run pdfinfo "$bin/pdfinfo" -v || bad="$bad pdfinfo"
+  printf '  Poppler fonts.conf: %s\n' "$([ -f "$dest/vendor/poppler/etc/fonts/fonts.conf" ] && echo present || echo MISSING)"
+  diag_run harness-slides "$bin/harness-slides" version || bad="$bad harness-slides"
+  if [ -n "$bad" ]; then diag_sum "Tools that do not run:$bad"; diag_problem "Bundled tools that do not run:$bad"; else diag_sum "Bundled tools: all run"; fi
+
+  printf '\n== harness-slides doctor\n'
+  out="$(env CLOUDSDK_CONFIG="$gcfg" "$bin/harness-slides" doctor 2>&1)" && rc=0 || rc=$?
+  if n="$(printf '%s' "$out" | "$bin/node" -e '
+let text = ""; process.stdin.on("data", d => text += d).on("end", () => {
+  const r = JSON.parse(text), ready = [];
+  for (const [name, tool] of Object.entries(r.tools || {})) console.log(`  ${tool.available ? "found  " : "missing"} ${name}${tool.version ? ": " + tool.version : ""}`);
+  for (const [name, route] of Object.entries(r.routes || {})) { console.log(`  ${route.ready ? "ready    " : "not ready"} ${name}${route.ready ? "" : " (missing " + (route.missing || []).join(", ") + ")"}`); if (name !== "imageWorkerTests") ready.push(`${name} ${route.ready ? "ready" : "not ready"}`); }
+  console.log("SUMMARY-LINE " + ready.join(", "));
+});' 2>&1)"; then
+    printf '%s\n' "$n" | grep -v '^SUMMARY-LINE '
+    diag_sum "harness-slides doctor: $(printf '%s\n' "$n" | sed -n 's/^SUMMARY-LINE //p')"
+  else
+    printf '  doctor exit %s; its output (last lines):\n' "$rc"; printf '%s\n' "$out" | tail -10 | sed 's/^/    /'
+    diag_problem "harness-slides doctor did not give a report"
+  fi
+
+  printf '\n== Harness Brand\n'
+  if [ -f "$hb_current/scripts/harness-brand.mjs" ]; then
+    out="$("$bin/node" "$hb_current/scripts/harness-brand.mjs" doctor --json 2>&1)" || true
+    if n="$(printf '%s' "$out" | "$bin/node" -e '
+let text = ""; process.stdin.on("data", d => text += d).on("end", () => {
+  const r = JSON.parse(text), packs = (r.capabilities || []).find(c => c.name === "brand packs") || {};
+  console.log(`  Harness Brand ${(r.installation || {}).version}: ${r.ok ? "ready" : "not ready"}`);
+  for (const c of r.capabilities || []) console.log(`  ${c.name}: ${c.status}${c.version ? " " + c.version : ""}`);
+  console.log(`  usable brands: ${(packs.brands || []).join(", ") || "none"}`);
+  for (const u of r.unusable || []) console.log(`  not usable: ${u.brand}`);
+  console.log(`SUMMARY-LINE Harness Brand ${(r.installation || {}).version}, ${r.ok ? "ready" : "not ready"}; usable brands: ${(packs.brands || []).join(", ") || "none"}`);
+});' 2>&1)"; then
+      printf '%s\n' "$n" | grep -v '^SUMMARY-LINE '
+      diag_sum "$(printf '%s\n' "$n" | sed -n 's/^SUMMARY-LINE //p')"
+      case "$n" in *": not ready"*) diag_problem "Harness Brand is not ready (see its doctor in the log)" ;; esac
+    else
+      printf '  doctor did not give a report; its output (last lines):\n'; printf '%s\n' "$out" | tail -10 | sed 's/^/    /'
+      diag_problem "Harness Brand's doctor did not give a report"
+    fi
+    out="$("$bin/node" "$hb_current/scripts/harness-brand.mjs" brands 2>&1)" && rc=0 || rc=$?
+    printf '  brands (exit %s): %s\n' "$rc" "$(printf '%s\n' "$out" | sed -n 's/^\([A-Za-z0-9_-]*\): .*/\1/p' | tr '\n' ' ')"
+  else
+    printf '  not installed (no %s)\n' "$hb_current/scripts/harness-brand.mjs"
+    diag_problem "Harness Brand is not installed"
+  fi
+
+  printf '\n== Google Cloud CLI sign-in\n'
+  # Asked of a private copy of its settings folder (removed below): gcloud writes into the folder it is given.
+  if [ -d "$greal" ] && ditto "$greal" "$work/gcloud-copy" 2>/dev/null; then
+    out="$(env CLOUDSDK_CONFIG="$work/gcloud-copy" "$bin/gcloud" auth list --format='value(account)' 2>/dev/null)" && rc=0 || rc=$?
+    n="$(printf '%s\n' "$out" | grep -c . || true)"
+    out=""
+    printf '  gcloud auth list: exit %s; signed in: %s\n' "$rc" "$([ "$n" -gt 0 ] && echo "yes ($n account(s); names not logged)" || echo no)"
+    diag_sum "Google sign-in: $([ "$n" -gt 0 ] && echo yes || echo no)"
+  else
+    printf '  no readable settings folder (%s): signed in: no\n' "$greal"
+    diag_sum "Google sign-in: no"
+  fi
+
+  printf '\n== Imports\n'
+  ( cd "$dest/runtime" && diag_run "node runtime packages" "$bin/node" --input-type=module -e '
+const fs = await import("node:fs"), deps = Object.keys(JSON.parse(fs.readFileSync("package.json", "utf8")).dependencies || {}), bad = [];
+for (const name of deps) { try { await import(name); } catch (error) { bad.push(`${name}: ${String(error.message).split("\n")[0]}`); } }
+if (bad.length) { console.log(bad.join("\n")); process.exit(1); }
+console.log(deps.join(", "));' ) || bad="$bad node-imports"
+  diag_run "python3 standard library" "$bin/python3" -B -c 'import ssl, sqlite3, ctypes, zlib, json, venv, sys; print(sys.version.split()[0], ssl.OPENSSL_VERSION)' || bad="$bad python-imports"
+  if [ -x "$hb_current/rebrand/.venv/bin/python3" ]; then
+    diag_run "Harness Brand venv" "$hb_current/rebrand/.venv/bin/python3" -B -c 'import sys, pptx, docx, lxml, PIL; print(sys.version.split()[0], "python-pptx", pptx.__version__, "Pillow", PIL.__version__)' || bad="$bad venv-imports"
+  else
+    printf '  Harness Brand venv: missing (%s)\n' "$hb_current/rebrand/.venv"; bad="$bad venv-missing"
+  fi
+  case "$bad" in *imports*|*venv*) diag_problem "Imports that fail:$(printf '%s' "$bad" | tr ' ' '\n' | grep -E 'imports|venv' | tr '\n' ' ')" ;; esac
+  cd / || true
+  rm -rf "$work"
+}
+# Where ~/.claude/skills/harness-slides leads now (empty when it is no link).
+link_target_now() { if [ -L "$link" ]; then readlink "$link"; fi; }
+run_diagnose() {
+  local raw t latest
+  set +eu
+  trap - ERR
+  say "Harness Slides diagnose: collecting facts about this Mac and the install (nothing is changed)..."
+  if log_start diagnose; then raw="$(mktemp "$log_dir/.diagnose.XXXXXX" 2>/dev/null)"; fi
+  [ -n "$raw" ] || raw="$(mktemp "${TMPDIR:-/tmp}/harness-slides-diagnose.XXXXXX")"
+  { log_facts_system; printf '\n'; log_facts_installs; diag_report; } > "$raw" 2>&1 < /dev/null
+  latest="$(ls -1 "$log_dir" 2>/dev/null | grep -E '^install-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.log$' | sort | tail -1)"
+  if [ -n "$log_file" ]; then
+    { cat "$raw"; printf '\n== Logs in %s\n' "$log_dir"; ls -1 "$log_dir" 2>/dev/null | grep -v '^\.'; } | log_redact > "$log_file"
+  else
+    say "Could not write a log in $(tilde "$log_dir"), so the report follows here; copy it from this window."
+    log_redact < "$raw"
+  fi
+  rm -f "$raw"
+  say ""
+  printf '%s\n' "$diag_summary" | sed '/^$/d' | log_redact
+  if [ -n "$diag_problems" ]; then printf 'Problems found:%s\n' "$diag_problems" | log_redact; else say "Problems found: none"; fi
+  if [ -n "$latest" ]; then say "Latest install log: $(tilde "$log_dir/$latest")"; fi
+  if [ -n "$log_file" ]; then
+    t=""; log_clip && t=" (copied to the clipboard)"
+    say ""
+    say "Diagnose log: $log_shown$t"
+    say "Send that file, and the latest install log if there is one, to whoever gave you Harness Slides."
+  fi
+  exit 0
+}
+if [ "$run_kind" = diagnose ]; then run_diagnose; fi
+log_step "Checking this folder and what is installed"
+log_block log_facts_installs
+
 # An earlier install kept its record inside the bundle folder.
 if [ ! -f "$state_file" ] && [ -f "$dest/install-state" ]; then mkdir -p "$record_dir" && cp "$dest/install-state" "$state_file"; fi
 state_get() { if [ -f "$state_file" ]; then sed -n "s/^$1=//p" "$state_file" | head -1; fi; }
@@ -348,7 +875,7 @@ if [ "$uninstall" = 1 ]; then
       restore=0
       if [ "$restore_previous" = 1 ]; then restore=1
       elif [ -t 0 ]; then
-        printf 'Put it back at %s? [y/N] ' "$link"; read -r answer || answer=
+        printf 'Put it back at %s? [y/N] ' "$link"; read -r answer || answer=; note "answer: ${answer:-(none)}"
         case "$answer" in y|Y|yes|YES) restore=1 ;; esac
       fi
       if [ "$restore" = 1 ]; then
@@ -364,7 +891,7 @@ if [ "$uninstall" = 1 ]; then
     remove_lo=0
     if [ "$remove_libreoffice" = 1 ]; then remove_lo=1
     elif [ -t 0 ]; then
-      printf 'Remove LibreOffice that the Harness Slides install added (%s)? [y/N] ' "$lo_path"; read -r answer || answer=
+      printf 'Remove LibreOffice that the Harness Slides install added (%s)? [y/N] ' "$lo_path"; read -r answer || answer=; note "answer: ${answer:-(none)}"
       case "$answer" in y|Y|yes|YES) remove_lo=1 ;; esac
     fi
     if [ "$remove_lo" = 1 ]; then rm -rf "$lo_path"; removed "LibreOffice ($lo_path), which the install added"
@@ -410,7 +937,7 @@ case "$(link_state)" in
     say "Installing points that name at this bundle instead. The other install's files are not deleted."
     if [ "$force" = 1 ]; then replace_link=1
     elif [ -t 0 ]; then
-      printf 'Replace it? [y/N] '; read -r answer || answer=
+      printf 'Replace it? [y/N] '; read -r answer || answer=; note "answer: ${answer:-(none)}"
       case "$answer" in y|Y|yes|YES) replace_link=1 ;; *) die "Left the existing skill in place; nothing was installed. Re-run with --force to replace it." ;; esac
     else die "Left the existing skill in place; nothing was installed. Re-run in Terminal to answer, or with --force."
     fi
@@ -511,7 +1038,7 @@ if [ -n "$conflicts" ]; then
   say "This bundle installs Harness Brand and the company brands. On this Mac:$conflicts"
   if [ "$force" = 1 ]; then :
   elif [ -t 0 ]; then
-    printf 'Go ahead? [y/N] '; read -r answer || answer=
+    printf 'Go ahead? [y/N] '; read -r answer || answer=; note "answer: ${answer:-(none)}"
     case "$answer" in y|Y|yes|YES) ;; *) die "Nothing was installed. Re-run with --force to go ahead without asking." ;; esac
   else die "Nothing was installed. Re-run in Terminal to answer, or with --force."
   fi
@@ -638,7 +1165,7 @@ $part"; fi
     if [ -n "$moved$placed" ] && ! undo_parts; then say "WARNING: $undo_failed"; return; fi
     rm -rf "${replaced:?}"
   }
-  trap on_exit EXIT
+  exit_hook=on_exit
   mkdir -p "$staging" "$replaced/parts" || die "$copy_failed"
   : > "$replaced/moved.txt"
   while IFS="$tab" read -r action bytes part why; do
@@ -683,14 +1210,14 @@ $part"
   : > "$replaced/done" || swap_failed bundle.json
   { cp "$payload/bundle.json" "$dest/.bundle.json.new" && mv "$dest/.bundle.json.new" "$dest/bundle.json"; } || { rm -f "$dest/.bundle.json.new"; swap_failed bundle.json; }
   moved="" placed=""
-  trap - EXIT
+  exit_hook=""
   rm -rf "${staging:?}" "${replaced:?}"
   say "Copied $copied_n changed components ($(mb "$copied_bytes")); reused $reused_n unchanged ($(mb "$reused_bytes"))."
 else
   if [ -f "$dest/bundle.json" ]; then say "  The installed bundle has no component digests: copying the whole bundle."; fi
   # On any exit before the swap is complete: drop the new copy, and put the previous install back if it was moved.
   on_exit() { rm -rf "$staging"; if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest" && say "Put the previous install back at $dest."; fi; }
-  trap on_exit EXIT
+  exit_hook=on_exit
   if ! ditto "$payload" "$staging"; then
     die "$copy_failed"
   fi
@@ -712,7 +1239,7 @@ fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("@BUNDLE@").join(bund
     if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest"; fi
     die "Could not move the new bundle into place. The previous install, if any, is back at $dest; nothing else changed."
   fi
-  trap - EXIT
+  exit_hook=""
   rm -rf "$old"
   say "Copied the whole bundle ($(du -sh "$dest" | cut -f1))."
 fi
@@ -741,8 +1268,10 @@ failed=""
 # and exits non-zero at the end.
 check() {
   local name="$1" out; shift
-  if out="$("$@" 2>&1)"; then say "  ok  $name: $(printf '%s' "$out" | tr -s ' \n' '  ' | cut -c1-80)"
-  else say "  FAILED  $name:"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; failed="$failed $name"; fi
+  if out="$("$@" 2>&1)"; then note "$name ($*):
+$out"; say "  ok  $name: $(printf '%s' "$out" | tr -s ' \n' '  ' | cut -c1-80)"
+  else note "$name ($*):
+$out"; say "  FAILED  $name:"; printf '%s\n' "$out" | tail -5 | sed 's/^/      /'; failed="$failed $name"; fi
 }
 check node "$bin/node" --version
 check python3 "$bin/python3" --version
@@ -765,6 +1294,8 @@ else
   say "  WARNING: the doctor check did not complete${failed:+ (tools that failed above:$failed)}."
   say "  Run it yourself for details: \"$bin/harness-slides\" doctor"
 fi
+note "harness-slides doctor report:
+${report:-(none)}"
 
 # Harness Brand's own installer, run with the bundled node, the bundled brands folder and the bundled Python, its
 # rebranding runtime installed from the bundled wheels only (no network). Then the commands its skill files tell the
@@ -812,8 +1343,8 @@ cleanup() {
   if [ -n "$lo_tmp" ]; then rm -rf "$lo_tmp"; fi
   lo_tmp=""
 }
-trap cleanup EXIT
-trap 'cleanup; exit 130' INT TERM
+exit_hook=cleanup
+trap 'fail_why="the run was stopped (Ctrl-C, or the Terminal window closed)"; cleanup; exit 130' INT TERM
 install_brands() {
   local flag="" shortcuts name claude_skills wheels_url line real
   if ! "$bin/node" -e '
@@ -906,7 +1437,7 @@ PIN
     yes) ;;
     *)
       if [ ! -t 0 ]; then say "  Skipped: no terminal to ask in. $lo_later"; return 0; fi
-      printf 'Install LibreOffice %s (~%s MB download) for local previews? [Y/n] ' "$version" "$size"; read -r answer || answer=n
+      printf 'Install LibreOffice %s (~%s MB download) for local previews? [Y/n] ' "$version" "$size"; read -r answer || answer=n; note "answer: ${answer:-(none)}"
       case "$answer" in ""|y|Y|yes|YES) ;; *) say "  Skipped. $lo_later"; return 0 ;; esac ;;
   esac
   if [ -n "${HARNESS_BUNDLE_APPS_DIR:-}" ]; then apps="$HARNESS_BUNDLE_APPS_DIR"
@@ -992,7 +1523,7 @@ else
     say "Already signed in to Google with Drive access."
   else
     say "Opening your browser to sign in to Google with Drive access (Google Cloud CLI)."
-    if "$bin/gcloud" auth login --enable-gdrive-access --force && drive_ok; then
+    if tty_run "$bin/gcloud" auth login --enable-gdrive-access --force && drive_ok; then
       say "Signed in; Google Drive access checked."
     else
       say "Google sign-in did not finish. PowerPoint decks still work. To sign in later, run:"
@@ -1045,10 +1576,12 @@ This install holds internal company brand assets: do not share the zip outside t
 EOF
 fi
 if [ -n "$brand_failed" ]; then
+  current_step="Installing Harness Brand and the company brands" fail_why="Harness Brand was not fully installed (see that step's output)."
   printf '\nERROR: Harness Brand was not fully installed (see "Installing Harness Brand" above). Harness Slides works\nwithout it; re-run ./install.sh, and if it persists, send the output above to whoever gave you this zip.\n' >&2
   exit 1
 fi
 if [ -n "$failed" ]; then
+  current_step="Checking the bundled tools" fail_why="these bundled tools did not run:$failed."
   printf '\nERROR: these bundled tools did not run:%s. Harness Slides may not work until this is fixed;\nre-run ./install.sh, and if it persists, send the output above to whoever gave you this zip.\n' "$failed" >&2
   exit 1
 fi
