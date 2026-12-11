@@ -18,7 +18,7 @@ export async function loadWorkspace(root) {
   const versions=await history(root);
   if(!versions.length)throw new Error('Workspace has no scene versions');
   const current=versions.at(-1),scene=await json(await regularInside(root,`versions/${current.id}/scene.json`));
-  validateScene(scene);if(digest(scene)!==current.sceneDigest)throw new Error('Scene version changed outside the workspace; preserve it and recover from an intact version');
+  validateScene(scene);if(digest(scene)!==current.sceneDigest)throw new Error(`The current scene version (${current.id}) was changed outside the workspace, so it can no longer be trusted. Keep the changed files as they are, and restore or rebuild from an earlier intact version.`);
   // The manifest names its design project relative to the workspace when the workspace is inside it; an older one names it absolutely.
   return {root,manifest,current,scene,versions,designProject:manifest.designProject?recordedLocation(root,manifest.designProject):null};
 }
@@ -77,13 +77,13 @@ export async function initWorkspace({root,scene,format='google-slides',template,
 export async function saveScene({root,scene,expectedDigest,note='Scene edit'}) {
   root=resolve(root);return lock(root,async()=>{
     const w=await loadWorkspace(root);
-    if(w.current.sceneDigest!==expectedDigest)throw new Error('Scene changed since it was opened; reload before saving');
+    if(w.current.sceneDigest!==expectedDigest)throw new Error('Scene changed since it was opened: someone saved a newer version first. Reload to see it, then make your edit again.');
     validateScene(scene);
     if(digest(scene)===expectedDigest)return {unchanged:true,...w.current};
     if(w.scene.mode==='redesign') {
-      if(scene.mode!==w.scene.mode||JSON.stringify(scene.slides.map(s=>s.id))!==JSON.stringify(w.scene.slides.map(s=>s.id)))throw new Error('Redesign must retain slide order/count; select full rework explicitly for structural changes');
+      if(scene.mode!==w.scene.mode||JSON.stringify(scene.slides.map(s=>s.id))!==JSON.stringify(w.scene.slides.map(s=>s.id)))throw new Error('This redesign changes which slides there are or their order, and a redesign keeps the same slides in the same order. To add, remove or reorder slides, start a full rework instead.');
       const contents=s=>s.slides.map(p=>({title:p.title,notes:p.notes,sources:p.sources,content:p.elements.filter(e=>e.type==='text'||e.text||e.rows||e.series||e.src).map(e=>e.type==='table'?e.rows:e.type==='chart'?{series:e.series,source:e.source}:e.type==='image'?{src:e.src,alt:e.alt}:e.text)}));
-      if(JSON.stringify(contents(scene))!==JSON.stringify(contents(w.scene)))throw new Error('Redesign must retain content; use full rework for content edits');
+      if(JSON.stringify(contents(scene))!==JSON.stringify(contents(w.scene)))throw new Error('This redesign changes slide content, and a redesign must retain content (only layout and styling change). To change the words, start a full rework instead.');
     }
     const approved=w.designProject?await requireSceneDesign(scene,w.designProject):null;
     const saved=await version(root,scene,w.current.number+1,note),designProject=w.designProject&&recordedPath(root,w.designProject,w.designProject);
@@ -110,7 +110,7 @@ export async function buildWorkspace({root}) {
     if(!sourceCoverage.complete)throw new Error(`Missing required evidence: ${sourceCoverage.missing.join(', ')}`);
     let template,brandContract;
     if(w.manifest.brandContract){brandContract=await json(await regularInside(root,w.manifest.brandContract));if(brandContract.revision!==w.manifest.brandRevision)throw new Error('Pinned brand contract changed; create an explicit new brand handoff');const {checkBrandSources}=await import('./brand-contract.mjs');await checkBrandSources(brandContract);}
-    if(w.manifest.template){template=await json(await regularInside(root,w.manifest.template));if(digest(template)!==w.manifest.templateDigest)throw new Error('Template snapshot changed; use a new workspace');}
+    if(w.manifest.template){template=await json(await regularInside(root,w.manifest.template));if(digest(template)!==w.manifest.templateDigest)throw new Error('Template snapshot changed after this workspace was created, so builds would no longer match it. Start a new workspace from the current template snapshot.');}
     if(w.manifest.source&&hash(await readFile(await regularInside(root,w.manifest.source)))!==w.manifest.sourceSha256)throw new Error('Original PPTX copy changed');
     for(const [file,sha] of Object.entries(w.manifest.assets??{}))if(hash(await readFile(await regularInside(root,file)))!==sha)throw new Error('Workspace asset changed; prepare a new immutable input');
     // Compile first, then reserve output. Failed builds delete only their own files.
@@ -152,7 +152,7 @@ export async function applyWorkspace({root,dryRun=false},deps={}) {
   const {w,dir,record}=await verifiedBuild(root);
   if(w.manifest.format!=='google-slides')throw new Error('Apply is only for native Google Slides');
   const deck=await json(await regularInside(w.root,w.manifest.template));
-  if(digest(deck)!==w.manifest.templateDigest)throw new Error('Template snapshot changed');
+  if(digest(deck)!==w.manifest.templateDigest)throw new Error('Template snapshot changed after this workspace was created, so the plan would no longer match it. Start a new workspace from the current template snapshot.');
   const plan=compileGoogleScene(w.scene,deck);
   if(JSON.stringify(await json(join(dir,'google-requests.json')))!==JSON.stringify({requests:plan.requests,writeControl:plan.writeControl}))throw new Error('Compiled plan changed');
   if(dryRun)return {presentationId:plan.presentationId,requests:plan.requests.length,limitations:plan.limitations,status:'dry run; no Google access'};

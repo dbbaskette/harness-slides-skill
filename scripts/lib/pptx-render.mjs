@@ -42,6 +42,7 @@ export async function renderPptxScene(scene,output,{base=process.cwd(),brand}={}
   let bytes=await pptx.write({outputType:'nodebuffer'});
   // Runs of text with code each get their own paragraph properties from PptxGenJS; a paragraph may hold only one.
   if(scene.slides.some(s=>s.elements.some(e=>e.code)))bytes=await oneParagraphProperties(bytes);
+  bytes=await marked(bytes);
   if(brand){
     const {checkBrandSources,validateBrandContract}=await import('./brand-contract.mjs');
     validateBrandContract(brand,{medium:'slides'});await checkBrandSources(brand);
@@ -57,6 +58,16 @@ export async function renderPptxScene(scene,output,{base=process.cwd(),brand}={}
   // This call created the file, so one that cannot be read back is removed rather than left under the output name.
   const inventory=await pptxTool('inspect',[output]).catch(async error=>{await rm(output,{force:true}).catch(()=>{});throw error;});
   return {output,slides:inventory.slides.length,sha256:inventory.sha256,editable:true,status:'unreviewed draft',inventory};
+}
+
+// The Harness Slides mark (pptx_mark.py, its one definition) on a deck this module builds. An edit of an existing deck never calls this.
+async function marked(bytes) {
+  const dir=await mkdtemp(join(tmpdir(),'harness-mark-'));
+  try{
+    const from=join(dir,'unmarked.pptx'),to=join(dir,'marked.pptx');await writeFile(from,bytes,{flag:'wx',mode:0o600});
+    await python('./pptx_mark.py',[from,to],{timeout:60000,maxBuffer:4*1024*1024});
+    return await readFile(to);
+  }finally{await rm(dir,{recursive:true,force:true});}
 }
 
 async function oneParagraphProperties(bytes) {
@@ -88,7 +99,7 @@ export async function composePptx({root,sources,slides,output}) {
     a.loadRoot(copies[0].target);
     for(const [i,s] of sources.entries())a.load(copies[i+1].target,s.name);
     for(const s of slides){if(!names.has(s.source)||!Number.isInteger(s.number)||s.number<1)throw new Error('Select source and one-based slide number');if(s.layout!==undefined&&(!Number.isInteger(s.layout)||s.layout<1))throw new Error('Native layout must be a positive index');a.addSlide(s.source,s.number,slide=>{if(s.layout)slide.useSlideLayout(s.layout);});}
-    a.outputDir=dir+'/';await a.write('composed.pptx');await exec('python3',['-B',fileURLToPath(new URL('./pptx-restore-template.py',import.meta.url)),resolve(root),join(dir,'composed.pptx'),join(dir,'retained.pptx')],{timeout:60000});const inventory=await pptxTool('inspect',[join(dir,'retained.pptx')]);for(const [index,s] of slides.entries())if(s.layout&&inventory.slides[index]?.layoutPart!==`ppt/slideLayouts/slideLayout${s.layout}.xml`)throw new Error('Native layout selection was not retained');await writeFile(output,await readFile(join(dir,'retained.pptx')),{flag:'wx',mode:0o600});
+    a.outputDir=dir+'/';await a.write('composed.pptx');await exec('python3',['-B',fileURLToPath(new URL('./pptx-restore-template.py',import.meta.url)),resolve(root),join(dir,'composed.pptx'),join(dir,'retained.pptx')],{timeout:60000});const inventory=await pptxTool('inspect',[join(dir,'retained.pptx')]);for(const [index,s] of slides.entries())if(s.layout&&inventory.slides[index]?.layoutPart!==`ppt/slideLayouts/slideLayout${s.layout}.xml`)throw new Error('Native layout selection was not retained');await writeFile(output,await marked(await readFile(join(dir,'retained.pptx'))),{flag:'wx',mode:0o600});
   }finally{await rm(dir,{recursive:true,force:true});}
   return {output,normalizations,status:'native template composition; target-rendered review required',limitations:['Animations and complex layouts require native inspection']};
 }

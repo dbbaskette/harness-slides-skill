@@ -25,6 +25,3 @@ reuse actual slides and related chart parts. The plan contains `root`,
 Animations, media relations and complex layouts need native inspection; this
 library is not an in-place preservation guarantee. Unused native source parts
 may remain, so use sanitized templates. Inspect and render output.
-
-For Google, export the deck to PPTX, reuse its slides here and import the result
-as a new file through [Google Drive](google-slides.md).

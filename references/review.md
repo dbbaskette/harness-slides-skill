@@ -12,6 +12,9 @@ Inspect each built/changed slide while its design context is fresh. A reviewer
 must actually view the rendered pixels; rendering alone is not an inspection.
 Fix clipping, overlaps, wrapping, awkward spacing, contrast and missing artwork.
 Check content, notes, links, diagram relationships and editability separately.
+The tiny grey "HS" at the bottom right of every built slide is the intentional
+Harness Slides mark: keep it, do not report it as a defect, and never add it to
+a deck the user brought.
 
 For new decks, redesigns and full reworks, check each slide's composition against
 its own takeaway, relationships and evidence. Reconsider inherited lists or
@@ -30,19 +33,15 @@ reused only with matching renderer/font signatures and verified image hashes.
 node scripts/harness-slides.mjs review --file deck-work/versions/v000001/build/deck.pptx --output deck-work/versions/v000001/build/review
 ```
 
-For Google, render the PPTX through the Drive preview pool; do not substitute
-scene HTML. It shows what Google Slides makes of the import:
-
-```sh
-node scripts/harness-slides.mjs review --file deck.pptx --renderer google --output ./review
-```
+For Google, add `--renderer google` to `review` to render through the Drive
+preview pool ([Google Slides](google-slides.md)); do not substitute scene HTML.
 
 Keep text selectable, diagrams as editable shapes/connectors/labels, and tables
 as native cells. Embed PowerPoint chart data; retain required formulas/links.
-For Google, check each chart in the Google preview. In a disposable copy, change a
-title, move/relabel a diagram node, edit a table cell and change a chart value
-for the object types present. If verification is only structural or objects stay
-flattened, disclose the limitation; do not claim full editability.
+In a disposable copy, change a title, move/relabel a diagram node, edit a table
+cell and change a chart value for the object types present. If verification is
+only structural or objects stay flattened, disclose the limitation; do not claim
+full editability.
 
 Compare delivered count/order, content, relationships, notes, links and hidden
 status with the source within the agreed scope. Review requested exports too.

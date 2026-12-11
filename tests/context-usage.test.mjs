@@ -35,10 +35,8 @@ test('reported paths count each input once and context guide reflects the tested
   }
   assert.equal(readingPath(['entry', 'entry'], { entry: 3 }).total, 3);
   assert.throws(() => readingPath(['missing'], {}), /Unknown instruction/);
-  for (const name of ['newPptxNative', 'newGoogleNative']) assert.equal(data.readingPaths[name].helpers.some(x => x.name === 'sceneContract'), false);
-  for (const name of ['newPptxScene', 'newGoogleScene']) assert.ok(data.readingPaths[name].helpers.some(x => x.name === 'sceneContract'));
+  assert.equal(data.readingPaths.newPptxNative.helpers.some(x => x.name === 'sceneContract'), false);
+  assert.ok(data.readingPaths.newPptxScene.helpers.some(x => x.name === 'sceneContract'));
   assert.equal(data.readingPaths.newPptxScene.files.some(x => /authoring-google|google-slides/.test(x.path)), false);
-  assert.equal(data.readingPaths.newGoogleScene.files.some(x => x.path.includes('authoring-pptx')), false);
   assert.equal(data.readingPaths.scopedPptx.files.some(x => x.path.includes('templates')), false);
-  assert.equal(data.readingPaths.scopedGoogle.files.some(x => x.path.includes('editing.md')), false);
 });

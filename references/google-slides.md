@@ -1,15 +1,17 @@
 # Google Slides access
 
-Reach Google only through the gcloud token with Drive access. Never call the
-Google Slides API, a Google Workspace connector or MCP tool, gws or a browser
-for a Google deck. If Drive access fails, ask the user to sign in again with the
-command below; do not try another route. Never put tokens into scene files,
-URLs, logs, versions or installed skills.
+Reach Google only through the gcloud token with Drive access. Do not call the
+Google Slides API yourself (the drive helpers handle Google), and do not use a
+Google Workspace connector or MCP tool, gws or a browser for a Google deck. If
+Drive access fails, ask the user to sign in again with the command below; do
+not try another route. Never put tokens into scene files, URLs, logs, versions
+or installed skills.
 
-Install Google Cloud CLI on macOS if requested, then sign in and check:
+The macOS zip install includes the Google Cloud CLI. On a repo install, install
+it (`brew install --cask gcloud-cli`) only if `drive check` reports it missing.
+Sign in and check:
 
 ```sh
-brew install --cask gcloud-cli
 gcloud auth login --enable-gdrive-access --force
 node scripts/harness-slides.mjs drive check
 ```
@@ -31,5 +33,5 @@ see [compositions](compositions.md)) or LibreOffice. `drive pool` lists the pool
 Conversion can change fonts, wrapping, charts and layout. Review the Google
 preview of the imported deck, look at each chart there, keep the PPTX source and
 report conversion limitations. Charts are native PPTX charts with embedded data;
-charts linked to Google Sheets are not offered. No automatic retries for
-uncertain uploads: inspect Drive first so files are not duplicated.
+charts linked to Google Sheets are not offered. If an upload's result is
+uncertain, check Drive before retrying, so no file is duplicated.

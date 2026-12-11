@@ -47,8 +47,8 @@ teaches what the design approved. `review --output REVIEW --packets`
 returns every slide's picture and criteria in one call. Inspect each image
 and mark it, answer every criterion with `review --assessment`, then
 `design present` the review. Without LibreOffice, add `--renderer google`
-to `review --compiled`: it renders through Google Drive, and the reviewed
-deck is still `REVIEW/deck.pptx`. Deliver `REVIEW/deck.pptx`. The
+to `review --compiled` ([renderers](compositions.md)); the reviewed deck is
+still `REVIEW/deck.pptx`. Deliver `REVIEW/deck.pptx`. The
 independent `compose critique` still applies.
 
 Note what was found and fixed in `presentation-brief.md`, with the deck hash the
@@ -66,5 +66,4 @@ editability check.
 
 Hyperlinks are not available in compositions yet. A chart is written as a
 native chart with its own workbook, so its data can be edited in PowerPoint.
-What Google Slides makes of it on import has not been checked; for a deck
-going to Google Slides, look at each chart in the Google preview.
+For Google Slides, check each chart in the [Google preview](google-slides.md).

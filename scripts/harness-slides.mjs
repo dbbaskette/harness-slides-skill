@@ -49,7 +49,6 @@ Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
   workspace restore --project DIR --version v000001 --expected DIGEST
   workspace repair --project DIR --slide ID
   workspace quality --project DIR [--slide ID] | critique --project DIR --assessment review.json
-  workspace apply --project DIR [--dry-run]
   studio --project DIR [--port N] (scene workspace or compiled composition project)
   pptx inspect --file deck.pptx [--slide N] [--object ID] [--json]
   pptx patch --file original.pptx --plan patch.json --output new.pptx
@@ -61,11 +60,6 @@ Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
   template inspect --file template.pptx --output contract.json
   template choose --file manifest.json [--id ID] [--query WORDS] [--format google-slides|pptx]
   layouts [--query WORDS] [--id ID] [--limit N]
-  google snapshot --file-id ID --output snapshot.json
-  google copy --file-id ID --name TITLE
-  google compile | notes --file scene.json --template snapshot.json --output plan.json [--local-images]
-  google verify --file scene.json --template after.json [--source before.json]
-  google previews --file-id ID --output NEW_DIR
   drive check | export --file-id ID --output deck.pptx | import --file deck.pptx [--name TITLE] [--folder-id ID] | pool   (pool: the preview pool's folder and files on this computer)
   review --file deck.pptx | --previews native-previews.json --output DIR
   review --previews native-previews.json --output DIR --design-project DIR --native-snapshot snapshot.json --decisions mapping.json
@@ -88,8 +82,17 @@ Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
   assets status|check --project DIR [--design-project DIR] [--brand brand-contract.json (check)]
     (assets and images take --json: a refusal is printed as JSON on stdout, exit 1)
   setup images [--provider gemini-web]
-  doctor [--format pptx|google-slides] [--google-check] [--file-id ID]
+  doctor [--format pptx|google-slides]
   install [--dry-run] [--home DIR] [--shared DIR]
+
+Legacy (not used by the guidance):
+  google snapshot --file-id ID --output snapshot.json
+  google copy --file-id ID --name TITLE
+  google compile | notes --file scene.json --template snapshot.json --output plan.json [--local-images]
+  google verify --file scene.json --template after.json [--source before.json]
+  google previews --file-id ID --output NEW_DIR
+  workspace apply --project DIR [--dry-run]
+  doctor --google-check [--file-id ID]
 
 AI owns the scene. HTML previews are drafts; native renders and visual inspection are required.`;
 export async function nativePreviews({fileId,output},deps={}) {
@@ -128,18 +131,26 @@ export async function main(argv=process.argv.slice(2)) {
     console.log(JSON.stringify(refusal(error,revision),null,2));process.exitCode=1;
   }
 }
+const seeHelp='See: node scripts/harness-slides.mjs --help';
+// Flags each action reads unconditionally; without one the action cannot run.
+const required={workspace:{init:['project','file'],save:['project','file','expected'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project'],critique:['project','assessment'],apply:['project']},design:{propose:['project','file'],status:['project'],check:['project'],respond:['project','file'],present:['project']},studio:['project'],pptx:{inspect:['file'],patch:['file','plan'],compare:['file','after'],align:['file'],changes:['file','after'],render:['file'],compose:['plan']},template:{inspect:['file','output'],choose:['file']},scene:{validate:['file']},deck:{inspect:['file'],compile:['file']},delivery:{inspect:['file']},icons:{copy:['plan']},google:{compile:['file','template','output'],notes:['file','template','output'],verify:['file','template']}};
+const placeholder={project:'DIR',expected:'DIGEST',version:'v000001',slide:'ID',output:'PATH'};
+const commands=['version','design','delivery','outline','compose','deck','setup','images','assets','scene','workspace','pptx','template','google','drive','icons','studio','review','doctor','install','layouts'];
 async function run(v,p) {
   const [command,action,...extra]=p;
   if(!command||v.help||command==='help'){console.log(help);return;}
   // Two asset actions name their subject: the supplied file, or the brand icon ID.
   const subject=command==='assets'&&['add-supplied','icon'].includes(action)?extra.shift():undefined;
-  if(extra.length)throw new Error('Too many actions');
+  if(extra.length)throw new Error(`Too many arguments: ${extra.map(x=>`"${x}"`).join(', ')} after ${[command,action,subject].filter(Boolean).join(' ')}. ${seeHelp}`);
   const single=['studio','review','doctor','install','layouts','version'];
   if(single.includes(command)&&action)throw new Error('This command has no action argument');
   const allowed={design:{propose:['project','file','expected','mode','brand','json'],status:['project','json'],check:['project','json'],respond:['project','file','json'],present:['project','output','revision','accept-findings','json']},delivery:{inspect:['file','format','companion']},version:[],outline:{contract:['brand','fonts'],check:['file','brand','fonts'],draft:['file','brand','output','fonts'],start:['file','brand','output','fonts']},compose:{contract:['brand','fonts'],compile:['file','brand','output','fonts','design-project','asset-project','section','json','project','outline'],layouts:['brand'],merge:['file','output'],critique:['file','assessment'],sheet:['image','output'],render:['file','output'],preview:['file','output','slide','file-id','renderer','new-preview-file','pool-size','refresh','fonts','design-project','section','json','project']},deck:{contract:['id'],inspect:['file'],compile:['file','brand','output','fonts','design-project']},setup:{images:['provider']},images:{status:['provider','json'],check:['provider','json'],generate:['project','id','prompt-file','output','reference','model','design-project','slide','provider','style','aspect','size','api','alt','json'],download:['project','id','provider','alt','json']},assets:{'add-supplied':['project','alt','source','restrictions','id','kind','json'],icon:['project','id','alt','brand','json'],status:['project','design-project','json'],check:['project','design-project','brand','json']},scene:{contract:[],validate:['file','required']},workspace:{init:['project','file','format','template','source','required','brand','design-report','fonts','design-project'],save:['project','file','expected','note'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project','slide'],critique:['project','assessment'],apply:['project','dry-run']},pptx:{inspect:['file','slide','object','json'],patch:['file','plan','output'],compare:['review-context','brand','file','after','allow'],align:['file','slide','output'],changes:['file','after','output'],render:['file','output','brand','design-project'],compose:['plan','output']},template:{inspect:['file','output'],choose:['file','id','query','format']},google:{compile:['file','template','output','local-images','design-project'],notes:['file','template','output'],verify:['file','template','source'],snapshot:['file-id','output'],copy:['file-id','name'],previews:['file-id','output']},drive:{check:[],export:['file-id','output'],import:['file','name','folder-id'],pool:[]},icons:{copy:['plan']},studio:['project','port'],review:['review-context','finalize','file','previews','compiled','output','refresh','mark','revision','note','status','soffice','pdftoppm','pdfinfo','assessment','design-project','native-snapshot','decisions','quality-report','slide','packets','renderer','file-id','new-preview-file','pool-size','json'],doctor:['google-check','file-id','format'],install:['dry-run','home','shared'],layouts:['query','id','limit']}[command];
   const flags=Array.isArray(allowed)?allowed:allowed?.[action];
-  if(!flags)throw new Error('Unknown command/action; run --help');
+  if(!flags)throw new Error(allowed?`${action?`${command} has no action "${action}"`:`${command} needs an action`}. Its actions: ${Object.keys(allowed).join(', ')}. ${seeHelp}`:`Unknown command "${command}". Commands: ${commands.join(', ')}. ${seeHelp}`);
   for(const key of Object.keys(v))if(!flags.includes(key))throw new Error(`--${key} is not valid for this command`);
+  // A flag the command reads unconditionally is asked for by name, before a missing path surfaces as a Node error.
+  const missing=(Array.isArray(allowed)?required[command]:required[command]?.[action])?.filter(k=>v[k]===undefined)??[];
+  if(missing.length)throw refuse(`${[command,action].filter(Boolean).join(' ')} needs ${missing.map(k=>`--${k} ${placeholder[k]??'FILE'}`).join(' and ')}. ${seeHelp}`,{code:'input-invalid'});
   // Preparing a review and each operation on it are separate calls.
   if(command==='review'){const operations=['finalize','mark','assessment','slide','packets'].filter(k=>v[k]);if(operations.length&&(operations.length>1||['review-context','file','previews','compiled','refresh','design-project','native-snapshot','decisions','quality-report','renderer','file-id','new-preview-file','pool-size'].some(k=>v[k])))throw refuse('Prepare and mark are separate operations',{code:'input-invalid',next:'Prepare in one call (review --compiled, --file or --previews with their inputs), then run --slide, --packets, --mark or --assessment in separate calls, each with --output and its own options only'});}
   let result;
@@ -198,8 +209,8 @@ async function run(v,p) {
     // Which installation answered: the stable address to run helpers from, and the version behind it now.
     const {runtime,runtimeVersion:installedVersion}=await runtimeVersion();
     result={runtime,runtimeVersion:installedVersion,...await (await import('./lib/doctor.mjs')).diagnose({format:v.format}),google:v['google-check']?{drive:await checkDriveAccess(),native:v['file-id']?await probeGooglePresentation(v['file-id']):'untested: provide --file-id'}:'not checked'};
-  } else throw new Error('Unknown command; run --help');
+  } else throw new Error(`Unknown command "${command}". ${seeHelp}`);
   console.log(JSON.stringify(result,null,['setup','images'].includes(command)?undefined:2));
   if(result?.preserved===false||result?.coverage?.complete===false)process.exitCode=1;
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(await realpath(resolve(process.argv[1])).catch(()=>resolve(process.argv[1]))).href)main().catch(error=>{console.error(error.message);process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(await realpath(resolve(process.argv[1])).catch(()=>resolve(process.argv[1]))).href)main().catch(error=>{console.error(error.message+(error.code==='ERR_INVALID_ARG_TYPE'?`\nCheck the command and its options. ${seeHelp}`:''));process.exitCode=1;});

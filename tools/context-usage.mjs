@@ -39,14 +39,11 @@ export async function measureContext() {
   const creative = [...entry, 'references/design.md', 'references/design-walkthrough.md'];
   const design = [...creative, 'references/proposal.md', 'references/authoring.md', 'references/design-records.md'];
   const deliver = 'references/compose-deliver.md';
-  const review = 'references/review.md', google = 'references/google-slides.md';
+  const review = 'references/review.md';
   const readingPaths = {
     scopedPptx: path([...entry, 'references/editing.md', review]),
-    scopedGoogle: path([...entry, google, review]),
     newPptxNative: path([...design, 'references/templates.md', 'references/native-critique.md', review]),
-    newGoogleNative: path([...design, 'references/templates.md', google, 'references/native-critique.md', review]),
     newPptxScene: path([...design, 'references/authoring-pptx.md', review], ['sceneContract']),
-    newGoogleScene: path([...design, google, review], ['sceneContract']),
     composedDeck: path([...creative,'references/draft.md','references/compositions.md',deliver,'references/gallery.md'],['outlineContract','composeContract']),
     draftOnly: path([...entry,'references/design-walkthrough.md','references/draft.md'],['outlineContract']),
     parallelLead: path([...creative,'references/compositions.md','references/parallel-lead.md',deliver],['composeContract']),
@@ -62,7 +59,7 @@ export async function measureContext() {
   if (!description) throw new Error('Missing skill metadata');
   const activation = files['bootstrap/SKILL.md'] + files['SKILL.md'];
   const routes = { 'Discovery metadata': count(description), 'Installed bootstrap': files['bootstrap/SKILL.md'], 'Bootstrap + current guidance entry': activation,
-    ...Object.fromEntries(Object.entries({ scopedPptx: 'Scoped PPTX edit + final review', scopedGoogle: 'Scoped Google edit + final review', newPptxNative: 'New PPTX deck from native template + review', newGoogleNative: 'New Google deck from native template + review', draftOnly: 'Draft stage only: outline + contract', composedDeck: 'New composed deck: draft, then build', parallelLead: 'Parallel build, lead', parallelWorker: 'Parallel build, each worker', recreateSource: 'Recreate a source: intake, build + review', newPptxScene: 'New PPTX scene + contract + review', newGoogleScene: 'New Google scene + contract + review', contentLedPptx: 'Content-led PPTX + selected component + review', contentCritique:'Font screening + structured critique + review', customImages: 'Optional image guidance + download result' }).map(([name, label]) => [label, standalone[name].total])) };
+    ...Object.fromEntries(Object.entries({ scopedPptx: 'Scoped PPTX edit + final review', newPptxNative: 'New PPTX deck from native template + review', draftOnly: 'Draft stage only: outline + contract', composedDeck: 'New composed deck: draft, then build', parallelLead: 'Parallel build, lead', parallelWorker: 'Parallel build, each worker', recreateSource: 'Recreate a source: intake, build + review', newPptxScene: 'New PPTX scene + contract + review', contentLedPptx: 'Content-led PPTX + selected component + review', contentCritique:'Font screening + structured critique + review', customImages: 'Optional image guidance + download result' }).map(([name, label]) => [label, standalone[name].total])) };
   const hashes = Object.fromEntries(paths.map(path => [path, createHash('sha256').update(contents[path]).digest('hex')]));
   const inputDigest = createHash('sha256').update(JSON.stringify({ hashes, outputs, readingPaths, routes })).digest('hex');
   return { tokenizer: 'cl100k_base', inputDigest, files, samples, readingPaths, standalone, routes };

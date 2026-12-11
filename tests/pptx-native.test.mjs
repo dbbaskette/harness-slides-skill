@@ -380,7 +380,7 @@ test('a slide can use another template layout, filling its title and subtitle pl
   assert.deepEqual(result.native.map(n=>n.layout).slice(0,1),['Cover & open']);assert.deepEqual(await audit(output),[]);
   const first=await part(output,'ppt/slides/harnessSlide1.xml');
   assert.match(await part(output,'ppt/slides/_rels/harnessSlide1.xml.rels'),/slideLayouts\/slideLayout2\.xml/);assert.match(await part(output,'ppt/slides/_rels/harnessSlide2.xml.rels'),/slideLayouts\/slideLayout1\.xml/);
-  assert.match(first,/<p:ph type="ctrTitle"\/>/);assert.match(first,/<p:ph type="subTitle" idx="1"\/>.*For architects.*<p:ph type="subTitle" idx="2"\/>.*October 2026/s);assert.doesNotMatch(first.split('</p:grpSpPr>')[1],/a:xfrm/);
+  assert.match(first,/<p:ph type="ctrTitle"\/>/);assert.match(first,/<p:ph type="subTitle" idx="1"\/>.*For architects.*<p:ph type="subTitle" idx="2"\/>.*October 2026/s);assert.doesNotMatch(first.split('</p:grpSpPr>')[1].replace(/<p:sp><p:nvSpPr><p:cNvPr id="\d+" name="Harness Slides mark".*?<\/p:sp>/s,''),/a:xfrm/);
   // A picture fills the layout's own slot: no geometry of its own, cropped to the slot's shape. The 2:1 image keeps an eighth of its width.
   await writeFile(join(dir,'wide.png'),png);
   const pictured=structuredClone(comp);pictured.slides[0].picture={src:'wide.png',alt:'A ridge at dawn'};

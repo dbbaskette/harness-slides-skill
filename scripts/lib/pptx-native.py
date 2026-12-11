@@ -760,6 +760,14 @@ def reachable(parts):
     return seen
 
 
+def mark():
+    """The shared Harness Slides mark module beside this file."""
+    spec = importlib.util.spec_from_file_location('harness_pptx_mark', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pptx_mark.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def emit(template, plan_path, output, layout_part=None):
     """Write the deck, or with no plan list the template's layouts."""
     if plan_path is None:
@@ -936,6 +944,8 @@ def emit(template, plan_path, output, layout_part=None):
         defaults += f'<Default Extension="xlsx" ContentType="{XLSX_TYPE}"/>'
     added = ''.join(f'<Override PartName="/{name}" ContentType="{kind}"/>' for name, kind in overrides)
     parts['[Content_Types].xml'] = before('[Content_Types].xml', types, '</Types>', defaults + added).encode('utf-8')
+    # Every deck this writer builds carries the Harness Slides mark, defined once in pptx_mark.py.
+    mark().mark_parts(parts)
 
     with open(output, 'xb') as stream:
         try:

@@ -49,9 +49,8 @@ node scripts/harness-slides.mjs workspace init --project WORKSPACE --file NEW_DI
 node scripts/harness-slides.mjs workspace build --project WORKSPACE
 ```
 
-For Google, build the PPTX above and import it through
-[Google Drive](google-slides.md). Diagram edges are editable lines, without
-automatic attachment when a node moves.
+Diagram edges are editable lines, without automatic attachment when a node
+moves.
 Follow [review](review.md) for target rendering and visual verification.
 
 ## Content decisions and expressive constructions

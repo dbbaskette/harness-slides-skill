@@ -33,12 +33,11 @@ or geometry, and save. The studio uses the existing scene renderer; it does not
 embed a model account or require a specific coding harness. The agent can update
 the scene using CLI save with the expected digest, while a person uses the studio.
 Stale saves are rejected. Brand-only/polish uses native editing; content-preserving
-redesign retains the scene's text and slide order. Native builds remain drafts.
+redesign retains the scene's text and slide order.
 
 The server binds to 127.0.0.1, uses a random workspace URL, checks Host and Origin,
 and accepts bounded JSON operations. It does not expose arbitrary file reads or
-shell execution. Google delivery remains an explicit `drive import` within
-authorized scope. The studio's previews approximate native metrics; charts show
+shell execution. The studio's previews approximate native metrics; charts show
 their data contract until target rendering is available.
 
 Builds also write quality reports. Compiled workspaces pin the design report

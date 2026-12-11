@@ -27,9 +27,8 @@ node scripts/harness-slides.mjs scene validate --file scene.json
 Assign actual source IDs to material claims/sections. Pass their JSON list with
 `--required`; coverage catches omitted material but does not prove factual truth.
 Mark illustrative data and proposed ideas. Build it with
-[PowerPoint scene authoring](authoring-pptx.md); a Google deck imports that PPTX
-through [Google Drive](google-slides.md). Inspect HTML during composition,
-then follow [native review](review.md) before delivery.
+[PowerPoint scene authoring](authoring-pptx.md). Inspect HTML during
+composition, then follow [native review](review.md) before delivery.
 
 For a starting pattern, query one for the slide's relationship, for example
 `layouts --query "comparison" --limit 3`. Prefer a brand add-on's verified

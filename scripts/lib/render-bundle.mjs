@@ -13,6 +13,8 @@ async function files(dir){const found=[];for(const e of await readdir(dir,{withF
 async function nativeIdentity(file){
   const dir=resolve(file),scene=await json(join(dir,'scene.json')),structure=await json(join(dir,'structure.json')),brand=await json(join(dir,'brand-contract.json')),report=await json(join(dir,'compose-report.json'));
   await checkBrandSources(brand);await verifyBuiltAssets(dir);
+  // Every helper beside this module is part of the identity, the Harness Slides mark (pptx_mark.py) among them,
+  // so a deck cached before the mark existed, or before it changed, is never reused.
   const lib=fileURLToPath(new URL('./',import.meta.url)),runtime={};
   for(const name of (await readdir(lib)).filter(n=>/\.(mjs|py)$/.test(n)))runtime[name]=hash(await readFile(join(lib,name)));
   runtime.lock=hash(await readFile(new URL('../../package-lock.json',import.meta.url)));
