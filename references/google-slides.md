@@ -27,11 +27,22 @@ node scripts/harness-slides.mjs drive import --file revised.pptx --name "Revised
 ```
 
 `--folder-id ID` puts the import in a Drive folder. Render and review through
-the Drive preview pool (`--renderer google` on `compose preview` and `review`;
-see [compositions](compositions.md)) or LibreOffice. `drive pool` lists the pool.
+the [preview pool](#preview-pool) (`--renderer google` on `compose preview` and
+`review`) or LibreOffice.
 
 Conversion can change fonts, wrapping, charts and layout. Review the Google
 preview of the imported deck, look at each chart there, keep the PPTX source and
 report conversion limitations. Charts are native PPTX charts with embedded data;
 charts linked to Google Sheets are not offered. If an upload's result is
 uncertain, check Drive before retrying, so no file is duplicated.
+
+## Preview pool
+
+Drive previews reuse a pool of Drive files, `Harness Slides preview 1`–`4` in
+the `Harness Slides previews` folder: each preview replaces the least recently
+used one, so a returned `url` lasts only until a later preview takes that file.
+Omit `--file-id`, or pass the returned `pool.receipt` to replace that same file
+while it still shows your preview; a replaced receipt is refused. `--pool-size N`
+changes the size; `--new-preview-file` makes a separate `Preview: …` file instead.
+A cached render whose pool file moved on has no link; `--refresh` draws it again.
+To keep a preview, rename it in Drive. `drive pool` lists the pool.

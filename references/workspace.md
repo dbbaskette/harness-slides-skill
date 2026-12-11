@@ -34,6 +34,7 @@ embed a model account or require a specific coding harness. The agent can update
 the scene using CLI save with the expected digest, while a person uses the studio.
 Stale saves are rejected. Brand-only/polish uses native editing; content-preserving
 redesign retains the scene's text and slide order.
+A studio that reuses earlier slide inspections follows [inspection reuse](review-reuse.md).
 
 The server binds to 127.0.0.1, uses a random workspace URL, checks Host and Origin,
 and accepts bounded JSON operations. It does not expose arbitrary file reads or

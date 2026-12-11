@@ -28,6 +28,7 @@ const shortcuts = values.shortcuts.split(',').map(name => name.trim()).filter(Bo
 const files = [
   ['SKILL.md', [nodeHere], true],
   ['references/rebranding.md', [nodeHere, pythonShortcut], false],
+  ['references/document-templates.md', [pythonShortcut], false],
   ['references/harness-slides.md', [nodeNamed], false],
   ['references/slide-review.md', [nodeNamed], false],
   ...shortcuts.map(name => [`brand-skills/${name}/SKILL.md`, [pythonShortcut], true]),

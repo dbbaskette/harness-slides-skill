@@ -28,9 +28,21 @@ test('a command with every required flag still runs, and one with optional flags
   const r=await run(['layouts','--limit','1']);assert.equal(r.code,0);assert.ok(Array.isArray(JSON.parse(r.stdout)));
 });
 
-test('help labels the Google and apply helpers as legacy, and keeps them',async()=>{
-  const r=await run(['--help']),[main,legacy]=r.stdout.split('Legacy (not used by the guidance):');
-  assert.ok(legacy,'legacy group present');
+test('help is an index of commands; --help COMMAND prints that command\'s usage; legacy helpers are kept apart',async()=>{
+  const index=await run(['--help']);assert.equal(index.code,0);
+  for(const command of ['design','compose','review','pptx','workspace','doctor'])assert.match(index.stdout,new RegExp(`^  ${command} `,'m'),command);
+  assert.doesNotMatch(index.stdout,/google snapshot|workspace apply|--google-check|--file-id/);
+  const compose=await run(['--help','compose']);assert.equal(compose.code,0);
+  assert.match(compose.stdout,/^  compose preview --file COMPILED_DIR /m);assert.match(compose.stdout,/compose compile\|preview take --json/);assert.doesNotMatch(compose.stdout,/^  (review|design) /m);
+  assert.equal((await run(['help','compose'])).stdout,compose.stdout);
+  assert.match((await run(['review','--help'])).stdout,/^  review --output DIR --finalize /m);
+  const doctor=await run(['--help','doctor']);assert.match(doctor.stdout,/doctor \[--format pptx\|google-slides\]/);assert.doesNotMatch(doctor.stdout,/--google-check/);
+  const legacy=(await run(['--help','legacy'])).stdout;assert.equal((await run(['--help','google'])).stdout,legacy);
   for(const line of ['google snapshot --file-id ID','google copy --file-id ID','google compile | notes','google verify --file','google previews --file-id','workspace apply --project DIR','doctor --google-check'])assert.ok(legacy.includes(line),line);
-  assert.doesNotMatch(main,/google snapshot|workspace apply|--google-check/);assert.match(main,/doctor \[--format pptx\|google-slides\]/);
+  const unknown=await run(['--help','bogus']);assert.equal(unknown.code,1);assert.match(unknown.stderr,/Unknown command "bogus"/);
+});
+
+test('results are printed as compact JSON',async()=>{
+  const r=await run(['layouts','--limit','1']);assert.equal(r.stdout.trim().split('\n').length,1);
+  const refused=await run(['design','status','--json']);assert.equal(refused.stdout.trim().split('\n').length,1);
 });

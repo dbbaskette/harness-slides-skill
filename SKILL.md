@@ -11,27 +11,22 @@ outline or JSON. Default to Google Slides, built as an editable PPTX and
 imported through Google Drive; honor explicit PowerPoint requests. Branding is
 optional and comes from a brand skill or template, not this engine: apply its
 selected contract and assets and do not mix identities. Without one, the
-draft/build path uses neutral live or reading profiles and neutral cover,
-section and closing layouts.
+draft/build path uses neutral profiles and layouts.
 
-For new creative work, follow [design](references/design.md): choose each
-slide's composition and assets from its own content and review what the visual
-explains; generated art is one option, not a quota. Carry the theme and
-narrative across the deck; do not carry a list or layout choice across slides
-by default. Before building, walk
-through concrete slide proposals and wait for actual user approval via the
-available question tool or chat ([walkthrough](references/design-walkthrough.md)).
-Honor explicitly requested autonomy. Show native output and pause again for
-revisions unless that checkpoint was explicitly waived.
+For new creative work, follow [design](references/design.md) (generated art is
+one option, not a quota) and the [walkthrough](references/design-walkthrough.md): actual user approval of
+concrete slide proposals before building, and native output shown for revisions
+after, unless the user explicitly asked for autonomy or waived that checkpoint.
 
 ## Agent entrypoint
 
-At start/resume, tell the user “Using Harness Slides v<runtimeVersion>” from the
-helper result; guidance revision is separate. Offline version checks use
-`harness-slides.mjs version` from the returned runtime.
+At start or resume, tell the user “Using Harness Slides v<runtimeVersion>” (the
+runtime's version, not the guidance revision). Resolve references in this
+guidance snapshot, but run every command, including `version` for an offline
+check, from the **runtime** this session's start or resume returned, never the
+snapshot or a path kept from an earlier session. Write artifacts in the user's project; keep the installed skill unchanged.
 
-Accept the plain-language request and operate the needed helpers from the
-returned runtime; the AI prepares scenes and
+Accept the plain-language request; the AI prepares scenes and
 patches. A bare invocation should offer create, edit, preview, resume/restore or
 review/export and ask for the relevant brief, deck or workspace. Ask only for
 missing material decisions. Resolve local prerequisites within scope; provider
@@ -58,16 +53,8 @@ source; work on a copy.
 | Custom image generation or setup, supplied images or generated art a deck uses | [Images](references/images.md) |
 | Assess, add or replace meaningful icons | [Icon opportunities](references/icon-opportunities.md) |
 
-The guidance snapshot contains instructions only. Resolve references here; run
-commands from the **runtime** this session's start or resume returned, never this
-snapshot or a path kept from an earlier session. Write artifacts in the user's
-project. Keep the installed skill unchanged.
-
-```sh
-node scripts/harness-slides.mjs --help
-```
-
-Use compact inspections and selected records. Read a method's contract only when
+`node scripts/harness-slides.mjs --help` lists the commands; `--help COMMAND`
+prints one command's options. Use compact inspections and selected records. Read a method's contract only when
 using that method. Load one brand and one delivery format. Assets and script
 implementations need not enter context to execute helpers.
 
@@ -81,7 +68,7 @@ implementations need not enter context to execute helpers.
   agreed editing scope. Use revision/hash preconditions; stop on stale state.
 - Render and inspect each built or changed slide while its design context is
   fresh. Fix defects, then inspect every slide in the final deck and its rhythm.
-  Work in batches of up to three slides; inspect every changed image before the next batch. Record actual findings against the exact rendered revision.
+  Record actual findings against the exact rendered revision.
 - HTML is a composition preview, not proof of native layout fidelity. Structural
   checks do not prove visual quality. Unrendered output is an unreviewed draft.
 - Report what was verified and any remaining limitations.

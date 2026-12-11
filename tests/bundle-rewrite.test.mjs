@@ -21,6 +21,7 @@ async function release(t, version) {
   const newer = version === '1.5.2';
   await writeFile(join(root, 'SKILL.md'), `---\nname: harness-brand\n---\n\n# Harness Brand\n\nRun every command from this skill's folder:\n\n\`\`\`sh\nnode scripts/harness-brand.mjs <command> [options]\n\`\`\`\n\n${newer ? 'If `node` is not on PATH and the Harness Slides bundle is installed, run the same command with\n`"$HOME/Library/Application Support/Harness Slides Bundle/bin/node"` in place of `node`.\n\n' : ''}Recorded with \`node scripts/harness-brand.mjs data --set FOLDER\`.\n`);
   await writeFile(join(root, 'references', 'rebranding.md'), 'Run `node scripts/harness-brand.mjs rebrand status --brand ID`.\n\n```sh\npython3 scripts/brand.py FILE.docx --document solution-brief\n```\n');
+  await writeFile(join(root, 'references', 'document-templates.md'), '```sh\npython3 scripts/brand.py \'DOC.docx\' --document white-paper-tech --output both\n```\n\n```sh\npython3 scripts/brand.py FILE.docx --document solution-brief --output word\n```\n');
   await writeFile(join(root, 'references', 'harness-slides.md'), '`node <Harness Brand>/scripts/harness-brand.mjs …`, each naming the brands folder.\n');
   await writeFile(join(root, 'references', 'slide-review.md'), 'node <Harness Brand>/scripts/harness-brand.mjs presentation --brand B --file deck.pptx\n');
   const launch = newer ? `"${join(dir, 'current')}/rebrand/.venv/bin/python3" scripts/brand.py` : 'python3 scripts/brand.py';
@@ -42,6 +43,7 @@ test('Harness Brand 1.5.1 skill files: node and python3 commands name the bundle
   assert.match(skill, /# Harness Brand\n\n> \*\*In this install\*\* run `node`, `python3` and `gcloud`/);
   assert.match(await read(root, 'references/rebranding.md'), new RegExp(`${python.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} scripts/brand\\.py`));
   assert.match(await read(root, 'references/slide-review.md'), /^"[^"]+\/bin\/node" <Harness Brand>\/scripts/);
+  assert.equal((await read(root, 'references/document-templates.md')).split(`${python} scripts/brand.py`).length, 3);
   const shortcut = await read(root, 'brand-skills/true-source-brand/SKILL.md');
   assert.equal(shortcut.split(`${python} scripts/brand.py`).length, 3);
   // Running it again changes nothing.
@@ -64,6 +66,7 @@ test('Harness Brand 1.5.2 skill files: the shortcut interpreter is kept and the 
   assert.match(shortcut, /# Branding\n\n> \*\*In this install\*\*/);
   // The plain-text reference is still rewritten.
   assert.match(await read(root, 'references/rebranding.md'), /Harness Slides Bundle\/bin\/python3" scripts\/brand\.py/);
+  assert.equal((await read(root, 'references/document-templates.md')).split(`${python} scripts/brand.py`).length, 3);
 });
 
 test('a Harness Brand release that words a command differently stops the install, naming the file, and changes nothing', async t => {

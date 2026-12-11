@@ -42,9 +42,8 @@ Guidance ships with this install; it is never fetched from GitHub. For new work,
 ```
 
 The result returns guidance entry/revision, task, and the installed runtime's
-path, version and digest. Tell the user “Using Harness Slides v<runtimeVersion>”
-and any returned `notice` once when starting or resuming. Read the entry, then
-only the references for this task.
+path, version and digest. Read the entry, which says how to announce the
+version, then only the references for this task; show any returned `notice` once.
 References are relative to the guidance snapshot directory; every executable
 command uses the returned **runtime** with the bundled `node`, never the
 snapshot directory. The AI owns helper JSON and commands; do not require users

@@ -1066,7 +1066,7 @@ What a caller does:
 `verified-draft-inspection-reuse` adds opt-in `review --review-context FILE`,
 `draftPending`/`reusableInspections`, and the explicit exact-revision
 `review --finalize --revision HASH --note TEXT` consistency gate. See the
-[review contract](../../references/review.md#focused-draft-iteration). Legacy
+[review contract](../../references/review-reuse.md#focused-draft-iteration). Legacy
 preparation/mark behavior stays revision-based. Inspection evidence is reusable;
 user approval is never inferred.
 

@@ -86,7 +86,7 @@ export function runProcess(command, args, { input, timeout = 600000, progress = 
 }
 
 export async function runtimePath(state) {
-  const pin = createHash('sha256').update(await readFile(requirements)).update('playwright@1.58.0').digest('hex').slice(0, 16);
+  const pin = createHash('sha256').update(await readFile(requirements)).update('playwright@1.66.0').digest('hex').slice(0, 16);
   return join(state, 'runtimes', pin);
 }
 export async function installImageRuntime(state, deps = {}) {
@@ -103,7 +103,7 @@ export async function installImageRuntime(state, deps = {}) {
     catch { throw new ImagesError('python_311_required'); }
     await run(python, ['-m', 'venv', join(temp, 'venv')]);
     await run(join(temp, 'venv/bin/python'), ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', requirements], { progress: true });
-    await run('npm', ['install', '--prefix', join(temp, 'browser'), '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', 'playwright@1.58.0'], { progress: true });
+    await run('npm', ['install', '--prefix', join(temp, 'browser'), '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', 'playwright@1.66.0'], { progress: true });
     // Import/check versions before marking ready. No account or provider request.
     await run(join(temp, 'venv/bin/python'), ['-I', '-B', '-c', 'import gemini_webapi, PIL, curl_cffi']);
     await writeFile(join(temp, 'ready'), '1\n', { mode: 0o600 });

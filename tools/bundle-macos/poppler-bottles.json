@@ -132,11 +132,11 @@
       "homepage": "https://hg.mozilla.org/projects/nspr"
     },
     "nss": {
-      "version": "3.134",
-      "url": "https://ghcr.io/v2/homebrew/core/nss/blobs/sha256:fbcd7c31872709eedf1f5221b21ab0bbbe569c5d7809478ea192e39b3d9eb727",
-      "sha256": "fbcd7c31872709eedf1f5221b21ab0bbbe569c5d7809478ea192e39b3d9eb727",
+      "version": "3.135",
+      "url": "https://ghcr.io/v2/homebrew/core/nss/blobs/sha256:b6ab72a82645f5efce3dbdda1ae4c811995e38ce39ccaaa92517d084471524c5",
+      "sha256": "b6ab72a82645f5efce3dbdda1ae4c811995e38ce39ccaaa92517d084471524c5",
       "license": "MPL-2.0",
-      "source": "https://ftp.mozilla.org/pub/security/nss/releases/NSS_3_134_RTM/src/nss-3.134.tar.gz",
+      "source": "https://ftp.mozilla.org/pub/security/nss/releases/NSS_3_135_RTM/src/nss-3.135.tar.gz",
       "homepage": "https://firefox-source-docs.mozilla.org/security/nss/index.html"
     },
     "openjpeg": {
