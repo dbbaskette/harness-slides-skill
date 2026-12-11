@@ -44,7 +44,7 @@ export async function compositionStatus(root){
     if(result.remote?.pool&&!await (await import('./preview-pool.mjs')).poolRemoteCurrent(result.remote)){result.remote=null;result.remoteReplaced='That preview has been replaced by a newer one; preview again.';}
     result.status='rendered; critique required';
     const receipt=await json(join(preview,'critique.json'));
-    if(receipt.packetDigest!==digest(packet))throw new Error('Critique is stale');
+    if(receipt.packetDigest!==digest(packet))throw new Error('Critique is stale: the preview changed after the critique was recorded. Critique the current preview again (compose critique).');
     const assessed=assessCompositionCritique(packet,{deckSha256:receipt.deckSha256,reviewer:receipt.reviewer,slides:receipt.slides,findings:receipt.findings,weakest:receipt.weakest});
     result.findings=assessed.findings;critiqueComplete=assessed.status==='clear'&&!assessed.major;result.ready=critiqueComplete;result.status=result.ready?'critiqued; show rendered output for user acceptance':'critique findings unresolved';
     result.next=result.ready?'Show the exact rendered deck and record the user decision':'Fix findings, then preview and critique the new version';
@@ -70,7 +70,7 @@ export async function recordCompositionArtifact(root,compiled,kind,value){
 function sourceNode(comp,id){let found;const walk=n=>{if(!n)return;if(n.id===id)found=n;for(const c of n.children??[])walk(c);if(n.hub)walk(n.hub);};for(const slide of comp.slides){if(`${slide.id}_title`===id)return {node:slide,key:'title'};walk(slide.canvas);}return found?{node:found,key:'text'}:null;}
 export function editableCompositionObjects(comp){const ids=[];const walk=n=>{if(!n)return;if(typeof n.text==='string')ids.push(n.id);for(const c of n.children??[])walk(c);walk(n.hub);};for(const s of comp.slides){ids.push(`${s.id}_title`);walk(s.canvas);}return ids;}
 async function revise(w,composition,base,expectedDigest,note){
-  if(w.current.sceneDigest!==expectedDigest)throw new Error('Composition changed since it was opened; reload before saving');
+  if(w.current.sceneDigest!==expectedDigest)throw new Error('Composition changed since it was opened: someone saved a newer version first. Reload to see it, then make your edit again.');
   const {compileCompositionFile}=await import('./compose-file.mjs');
   // Input images already live in the immutable compiled folder. Resolve only
   // these copied inputs; the original authoring source need not still exist.

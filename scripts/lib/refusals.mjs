@@ -13,7 +13,7 @@ const codes={
   'design-revision-requested':[true,'Revise the proposal from the recorded feedback and propose it again'],
   'design-revision-stale':[true,'Run design status and use its current revision and question'],
   'design-mismatch':[true,'Build the approved slides in the approved order with their approved titles, or propose the change for approval'],
-  'design-state-invalid':[false,'The design record was changed outside Harness Slides; propose the design again in a fresh project'],
+  'design-state-invalid':[false,'The design record was changed outside Harness Slides, so its approvals can no longer be trusted. Propose the design again in a fresh project; the person approves it again there'],
   'design-busy':[true,'Retry when the other design command ends. If none is running, a stopped process left .harness-slides/design/.lock behind: remove it and retry'],
   'invalid-response':[true,'Answer the current question with questionId, planRevision, a decision and the person\'s words'],
   'rendered-review-stale':[true,'Review the current render again, then design present'],

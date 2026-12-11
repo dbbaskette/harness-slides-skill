@@ -16,6 +16,9 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location('presentation_audit', Path(__file__).with_name('pptx-package.py'))
 audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
+spec = importlib.util.spec_from_file_location('harness_pptx_mark', Path(__file__).with_name('pptx_mark.py'))
+mark = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mark)
 NS, RID = audit.NS, audit.RID
 for prefix in ('p', 'a', 'r', 'c'):
     E.register_namespace(prefix, NS[prefix])
@@ -84,8 +87,9 @@ def inventory(file):
             if relpath in pkg.names:
                 h.update(pkg.zip.read(relpath))
         root = pkg.xml(part)
+        # The Harness Slides mark (pptx_mark.py) is never a slide's title.
         texts = [' '.join((t.text or '') for t in s.findall('.//a:t', NS)).strip()
-                 for s in root.findall('p:cSld/p:spTree/p:sp', NS)]
+                 for s in root.findall('p:cSld/p:spTree/p:sp', NS) if (s.find('p:nvSpPr/p:cNvPr', NS) is None or s.find('p:nvSpPr/p:cNvPr', NS).get('name') != mark.NAME)]
         result.append(dict(number=index, id=ident, part=part,
                            hidden=root.get('show', '1') in ('0', 'false'),
                            title=next((t for t in texts if t), ''), fingerprint=h.hexdigest()))

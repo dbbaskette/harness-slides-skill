@@ -69,7 +69,7 @@ test('icons and an editable diagram compile to native PPTX with their geometry, 
   // The diagram: cards are native groups of a shape and its words, and both arrows are connectors attached at each end,
   // one end on the standalone icon's disc, so they follow when someone moves a node.
   const [diagram]=slides,named=numbers(diagram),top=(await pptxTool('inspect',[deck])).slides[0].objects;
-  assert.deepEqual(top.map(o=>[o.name,o.type]).filter(([name])=>name!=='pipeline_slide_title'),[['client_card_group','grpSp'],['queue_icon','grpSp'],['store_card_group','grpSp'],['edge_in','cxnSp'],['edge_in_label','sp'],['edge_out','cxnSp']]);
+  assert.deepEqual(top.map(o=>[o.name,o.type]).filter(([name])=>name!=='pipeline_slide_title'),[['client_card_group','grpSp'],['queue_icon','grpSp'],['store_card_group','grpSp'],['edge_in','cxnSp'],['edge_in_label','sp'],['edge_out','cxnSp'],['Harness Slides mark','sp']]);
   for(const [card,words] of [['client','API gateway'],['store','Database']]) {
     const group=diagram.match(new RegExp(`<p:grpSp><p:nvGrpSpPr><p:cNvPr id="\\d+" name="${card}_card_group"/>.*?name="${card}_text".*?</p:sp>`,'s'))[0];
     assert.match(group,new RegExp(`<p:sp><p:nvSpPr><p:cNvPr id="\\d+" name="${card}_card"/>`));assert.match(group,new RegExp(`name="${card}_icon"`));

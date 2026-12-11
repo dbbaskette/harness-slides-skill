@@ -25,9 +25,6 @@ Instruction refresh never installs or executes repository scripts. The trusted
 standalone installer serves Codex, Claude Code and Cursor; runtime updates remain
 separate from guidance updates. No additional model or provider account is needed.
 
-The legacy `sync-brand-engine.mjs` utility is for older vendored integrations;
-it is not part of the current Tanzu Brand workflow.
-
 ## Resolved design and language handoff
 
 A selected add-on can export schema-1 `brand-contract.json`, plus separate

@@ -25,6 +25,8 @@ order, content, style/geometry and relationships before publishing output.
 `changes.json` is an explicit list of `{slide,object,fields:[text|alt|title|structure]}`
 for authorized differences. It does not excuse unrelated package changes. Failed
 preservation prevents delivery. Render any successful patch to check wrapping.
+Never add the "HS" Harness Slides mark to a deck the user brought; only decks this
+skill builds carry it.
 
 Use the available native authoring tool for style/geometry changes beyond the
 patcher's scope; retain an explicit change set and inspect before/after. Exact
@@ -61,10 +63,6 @@ node scripts/harness-slides.mjs pptx changes --file original.pptx --after revise
 
 Add what you saw and left alone, and why (a text edit, a colour decision, the same
 in the source). On older runtimes write the same summary by hand.
-
-A Google deck is edited as PPTX: `drive export` it, edit, then `drive import`
-the result as a new Google Slides file ([Google Slides](google-slides.md)). The
-original is never changed.
 
 For template inspection or composition, load [template reuse](templates.md).
 

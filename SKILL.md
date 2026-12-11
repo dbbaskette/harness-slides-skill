@@ -9,8 +9,10 @@ The AI owns story and design unless supplied. A user can provide a brief, source
 documents or an existing deck; never require them to type commands or design an
 outline or JSON. Default to Google Slides, built as an editable PPTX and
 imported through Google Drive; honor explicit PowerPoint requests. Branding is
-optional: the draft/build path supports neutral live or reading profiles and
-neutral cover, section and closing layouts.
+optional and comes from a brand skill or template, not this engine: apply its
+selected contract and assets and do not mix identities. Without one, the
+draft/build path uses neutral live or reading profiles and neutral cover,
+section and closing layouts.
 
 For new creative work, follow [design](references/design.md): choose each
 slide's composition and assets from its own content and review what the visual
@@ -37,8 +39,7 @@ access and external changes retain their normal authorization requirements.
 
 For an existing deck, resolve editing freedom and target slides using
 [intake](references/intake.md). Honor choices already supplied. Preserve the
-source; work on a copy. Branding is supplied by a brand skill or template, not by
-this engine. Apply its selected contract and assets; do not mix identities.
+source; work on a copy.
 
 ## Load only this task's path
 
@@ -72,10 +73,8 @@ implementations need not enter context to execute helpers.
 
 ## Delivery contract
 
-- Reach Google only through the gcloud token with Drive access
-  ([Google Slides](references/google-slides.md)): never the Slides API,
-  connectors or MCP tools, gws or a browser. If Drive fails, ask the user to run
-  `gcloud auth login --enable-gdrive-access --force`; try no other route.
+- Reach Google only through Drive, as [Google Slides](references/google-slides.md)
+  says; if Drive fails, have the user sign in again and try no other route.
 - Retain editable text, shapes, tables, diagram relationships and chart data.
   Do not rasterize a slide or silently discard unsupported objects.
 - Preserve content, structure, notes, links and protected artwork within the
