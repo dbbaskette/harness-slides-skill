@@ -51,8 +51,7 @@ back, at the quality of a one-line sketch.
    defects yourself; send a slide back to its worker when it needs redesigning.
    Preview and inspect repairs before completing the final review.
 
-Previews reuse the preview pool; tell the user about any `--new-preview-file`
-files the build left in their Drive.
+Tell the user about any `--new-preview-file` files the build left in their Drive.
 
 ## The worker brief
 
@@ -70,7 +69,8 @@ files the build left in their Drive.
 - What the slides either side of the section look like, so it does not echo
   them.
 - An ID prefix for every node it creates, such as `s2_`.
-- Preview: Drive previews share the preview pool, so a worker omits `--file-id` or passes its latest `pool.receipt`; a refused receipt means another preview took the file, so preview again. Give the pool at least as many files as workers previewing at once (`--pool-size N`); otherwise a preview waits for a free file.
+- Preview: a `--pool-size N` of at least the number of workers previewing at
+  once; otherwise a preview waits for a free file.
 - Limits: titles, claims, the direction and the slide order are fixed. How each
   slide is drawn is the worker's to design.
 - What to return: the section file, the final preview directory, the preview's

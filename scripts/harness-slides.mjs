@@ -18,16 +18,13 @@ import { runtimeVersion, capabilities } from './lib/runtime-version.mjs';
 import { searchRecipes } from './lib/layouts.mjs';
 import {proposeDesign,respondDesign,designStatus,getApprovedDesign,presentDesign,requireSceneDesign,designRevisionOf} from './lib/design-session.mjs';
 import {refuse,refusal,imageProblem} from './lib/refusals.mjs';
-export const help=`Harness Slides · brand-neutral editable decks
-Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
-
-  --version | version
+const usage=`  --version | version
   design propose --project DIR --file proposal.json [--expected REVISION] [--mode guided|batch] [--brand brand-contract.json]
   design status|check --project DIR
   design respond --project DIR --file actual-user-reply.json
   design present --project DIR --output REVIEW_DIR --revision HASH [--accept-findings]
     (--accept-findings: put a review with unresolved findings to the person, the findings listed; only their answer approves it)
-    (design and compose compile|preview take --json: a refusal is printed as JSON on stdout, exit 1)
+    (design takes --json: a refusal is printed as JSON on stdout, exit 1)
   delivery inspect --file scene.json [--format pdf|pptx|google-slides] [--companion PATH ...]
   outline contract [--brand brand-contract.json] | check --file outline.json [--brand brand-contract.json]
   outline draft --file outline.json [--brand brand-contract.json] --output draft.html
@@ -41,6 +38,7 @@ Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
   compose preview --file COMPILED_DIR --output NEW_DIR [--slide ID] [--file-id RECEIPT] [--renderer google|local] [--pool-size N | --new-preview-file] [--refresh] [--fonts fonts.json] [--design-project DIR [--section]]
     (google reuses the preview pool, "Harness Slides preview 1".."N" in Drive, default 4; --new-preview-file makes a new Drive file instead; --refresh draws again instead of reusing a cached render)
     (--section: the composition is a contiguous run of approved slides, not the whole deck)
+    (compose compile|preview take --json: a refusal is printed as JSON on stdout, exit 1)
   deck contract [--id COMPONENT] | inspect --file plan.json | compile --file plan.json [--brand brand-contract.json] [--fonts fonts.json] [--design-project DIR] --output NEW_DIR
   scene contract | validate --file scene.json [--required evidence.json]
   workspace init --project NEW_DIR --file scene.json [--format google-slides|pptx] [--template snapshot.json] [--source deck.pptx] [--required evidence.json] [--design-report design-report.json] [--fonts fonts.json] [--design-project DIR]
@@ -77,24 +75,37 @@ Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
   images generate --project DIR --id ID --prompt-file brief.txt --output assets/image.png [--alt TEXT] [--style art-style.txt] [--aspect 16:9] [--size 1K|2K|4K] [--reference image.png] [--model NAME] [--api interactions|generate-content] [--provider NAME]
   images download --project DIR --id ID [--alt TEXT] [--provider NAME]
     (a downloaded image is recorded in the project's asset manifest under its ID)
+    (images takes --json: a refusal is printed as JSON on stdout, exit 1)
   assets add-supplied FILE --project DIR --alt TEXT --source TEXT [--restrictions TEXT] [--id ID] [--kind supplied|screenshot|chart]
   assets icon ICON_ID --project DIR [--id ID] [--alt TEXT] [--brand brand-contract.json]
   assets status|check --project DIR [--design-project DIR] [--brand brand-contract.json (check)]
-    (assets and images take --json: a refusal is printed as JSON on stdout, exit 1)
+    (assets takes --json: a refusal is printed as JSON on stdout, exit 1)
   setup images [--provider gemini-web]
   doctor [--format pptx|google-slides]
-  install [--dry-run] [--home DIR] [--shared DIR]
-
-Legacy (not used by the guidance):
-  google snapshot --file-id ID --output snapshot.json
+  install [--dry-run] [--home DIR] [--shared DIR]`;
+const legacyUsage=`  google snapshot --file-id ID --output snapshot.json
   google copy --file-id ID --name TITLE
   google compile | notes --file scene.json --template snapshot.json --output plan.json [--local-images]
   google verify --file scene.json --template after.json [--source before.json]
   google previews --file-id ID --output NEW_DIR
   workspace apply --project DIR [--dry-run]
-  doctor --google-check [--file-id ID]
+  doctor --google-check [--file-id ID]`;
+// The index lists each command once; --help COMMAND prints that command's full usage lines.
+const summary=[['version','runtime address, version and capabilities (--version: the version only)'],['design','propose|status|check|respond|present: the per-slide design checkpoint'],['delivery','inspect: what each delivery format shows'],['outline','contract|check|draft|start: the draft outline'],['compose','contract|compile|layouts|merge|critique|sheet|render|preview: compositions'],['deck','contract|inspect|compile: typed component plans'],['scene','contract|validate'],['workspace','init|status|history|build|save|restore|repair|quality|critique'],['studio','local editing studio for a project'],['pptx','inspect|patch|compare|align|changes|render|compose'],['template','inspect|choose'],['layouts','search layout recipes'],['drive','check|export|import|pool: Google Drive'],['review','prepare, inspect, mark, assess and finalize a native review'],['icons','copy'],['images','status|check|generate|download'],['assets','add-supplied|icon|status|check'],['setup','images'],['doctor','check prerequisites'],['install','install this runtime']];
+export const help=`Harness Slides · brand-neutral editable decks
+Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
+Full usage of a command: --help COMMAND (legacy helpers: --help legacy)
+
+${summary.map(([c,s])=>`  ${c.padEnd(10)}${s}`).join('\n')}
 
 AI owns the scene. HTML previews are drafts; native renders and visual inspection are required.`;
+// One command's lines from the full usage: its own lines and the notes indented beneath them.
+export function commandHelp(name) {
+  if(['legacy','google'].includes(name))return 'Legacy (not used by the guidance):\n'+legacyUsage;
+  const out=[];let keep=false;
+  for(const line of usage.split('\n')){if(!line.startsWith('    '))keep=line.slice(2).split(/[ |]/)[0]===name||name==='version'&&line.startsWith('  --version');if(keep)out.push(line);}
+  return out.length?out.join('\n'):null;
+}
 export async function nativePreviews({fileId,output},deps={}) {
   if(!output)throw new Error('Choose a new preview output directory');
   const auth=await googleSession(deps),deck=await snapshotDeck(fileId,auth);
@@ -128,7 +139,7 @@ export async function main(argv=process.argv.slice(2)) {
   // A caller that asked for JSON reads a refusal from stdout instead of parsing stderr.
   try{return await run(v,p);}catch(error){
     const revision=command==='design'?v.project?await designRevisionOf(v.project):null:v['design-project']?await designRevisionOf(v['design-project']):action==='preview'&&v.file?await json(join(resolve(v.file),'compose-report.json')).then(r=>r.designRevision??null,()=>null):command==='review'&&v.output?await json(join(resolve(v.output),'review.json')).then(r=>r.designRevision??null,()=>null):null;
-    console.log(JSON.stringify(refusal(error,revision),null,2));process.exitCode=1;
+    console.log(JSON.stringify(refusal(error,revision)));process.exitCode=1;
   }
 }
 const seeHelp='See: node scripts/harness-slides.mjs --help';
@@ -138,7 +149,10 @@ const placeholder={project:'DIR',expected:'DIGEST',version:'v000001',slide:'ID',
 const commands=['version','design','delivery','outline','compose','deck','setup','images','assets','scene','workspace','pptx','template','google','drive','icons','studio','review','doctor','install','layouts'];
 async function run(v,p) {
   const [command,action,...extra]=p;
-  if(!command||v.help||command==='help'){console.log(help);return;}
+  if(!command||v.help||command==='help'){
+    // --help COMMAND (or help COMMAND) prints that command's full usage; a bare --help prints the index.
+    const name=command==='help'?action:command;if(!name){console.log(help);return;}
+    const text=commandHelp(name);if(!text)throw new Error(`Unknown command "${name}". Commands: ${commands.join(', ')}. ${seeHelp}`);console.log(text);return;}
   // Two asset actions name their subject: the supplied file, or the brand icon ID.
   const subject=command==='assets'&&['add-supplied','icon'].includes(action)?extra.shift():undefined;
   if(extra.length)throw new Error(`Too many arguments: ${extra.map(x=>`"${x}"`).join(', ')} after ${[command,action,subject].filter(Boolean).join(' ')}. ${seeHelp}`);
@@ -210,7 +224,8 @@ async function run(v,p) {
     const {runtime,runtimeVersion:installedVersion}=await runtimeVersion();
     result={runtime,runtimeVersion:installedVersion,...await (await import('./lib/doctor.mjs')).diagnose({format:v.format}),google:v['google-check']?{drive:await checkDriveAccess(),native:v['file-id']?await probeGooglePresentation(v['file-id']):'untested: provide --file-id'}:'not checked'};
   } else throw new Error(`Unknown command "${command}". ${seeHelp}`);
-  console.log(JSON.stringify(result,null,['setup','images'].includes(command)?undefined:2));
+  // Compact: every result is read by an agent, and a parser needs no indentation.
+  console.log(JSON.stringify(result));
   if(result?.preserved===false||result?.coverage?.complete===false)process.exitCode=1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(await realpath(resolve(process.argv[1])).catch(()=>resolve(process.argv[1]))).href)main().catch(error=>{console.error(error.message+(error.code==='ERR_INVALID_ARG_TYPE'?`\nCheck the command and its options. ${seeHelp}`:''));process.exitCode=1;});

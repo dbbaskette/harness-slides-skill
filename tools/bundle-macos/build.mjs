@@ -35,6 +35,10 @@ if (process.platform !== 'darwin' || process.arch !== 'arm64') fail('Build on an
 // Pins.
 const pins = Object.fromEntries(readFileSync(join(here, 'versions.env'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).map(line => { const at = line.indexOf('='); return [line.slice(0, at), line.slice(at + 1)]; }));
 for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'LIBREOFFICE_VERSION', 'LIBREOFFICE_URL', 'LIBREOFFICE_SHA256', 'LIBREOFFICE_SIZE_MB']) if (!pins[key]) fail(`versions.env is missing ${key}`);
+// The Python line (3.14) and wheel tag (cp314) follow PYTHON_VERSION, so moving the pin moves the wheels with it.
+const pyMatch = /^3\.(\d+)\.\d+\+\d{8}$/.exec(pins.PYTHON_VERSION);
+if (!pyMatch) fail('versions.env: PYTHON_VERSION must look like 3.14.11+20261211 (CPython version + python-build-standalone release).');
+const pyLine = `3.${pyMatch[1]}`, pyTag = `cp3${pyMatch[1]}`;
 if (!/^https:\/\/download\.documentfoundation\.org\/.+\.dmg$/.test(pins.LIBREOFFICE_URL) || !/^[0-9a-f]{64}$/.test(pins.LIBREOFFICE_SHA256) || !/^\d+$/.test(pins.LIBREOFFICE_SIZE_MB)) fail('versions.env: LIBREOFFICE_URL must be a .dmg on download.documentfoundation.org, LIBREOFFICE_SHA256 a sha256 and LIBREOFFICE_SIZE_MB a number.');
 
 // The zip is built from the committed tree, so it matches the revision it records.
@@ -86,6 +90,10 @@ extract(nodeArchive, join(work, 'node-download'));
 const nodeHome = join(work, 'node-download', `node-v${pins.NODE_VERSION}-darwin-arm64`), nodeBin = join(nodeHome, 'bin', 'node');
 mkdirSync(join(vendor, 'node', 'bin'), { recursive: true });
 copyFileSync(nodeBin, join(vendor, 'node', 'bin', 'node')); chmodSync(join(vendor, 'node', 'bin', 'node'), 0o755);
+// Local symbols only serve debuggers: strip -x drops them (about 40 MB) and an ad hoc signature replaces the one it voids,
+// as for Poppler's files. The self-check below runs the result.
+run('strip', ['-x', join(vendor, 'node', 'bin', 'node')]);
+run('codesign', ['-f', '-s', '-', join(vendor, 'node', 'bin', 'node')]);
 copyFileSync(join(nodeHome, 'LICENSE'), join(vendor, 'node', 'LICENSE'));
 
 // Python.
@@ -97,19 +105,22 @@ renameSync(join(work, 'python-download', 'python'), join(vendor, 'python'));
 const gcloudArchive = verified(pins.GCLOUD_URL, pins.GCLOUD_SHA256);
 extract(gcloudArchive, join(work, 'gcloud-download'));
 renameSync(join(work, 'gcloud-download', 'google-cloud-sdk'), join(vendor, 'gcloud'));
+pruneGcloud(join(vendor, 'gcloud'));
 
 // Runtime: the same payload the repository installer copies, from HEAD, with the bundle's own entry SKILL.md.
 // Guidance ships inside the runtime as bundled-guidance/: sync-guidance start uses it when given no source, so
 // Harness Brand's guidance command (which passes only a project) also starts offline.
 const runtime = join(payload, 'runtime'), guidance = join(runtime, 'bundled-guidance');
 const archive = (paths, into) => { mkdirSync(into, { recursive: true }); execFileSync('/bin/bash', ['-c', 'set -euo pipefail; repo="$1"; into="$2"; shift 2; git -C "$repo" archive --format=tar HEAD -- "$@" | tar -xf - -C "$into"', 'bash', repo, into, ...paths], { stdio: 'inherit' }); };
-archive(['SKILL.md', 'LICENSE', 'NOTICE.md', 'package.json', 'package-lock.json', 'bootstrap', 'guidance', 'references', 'scripts', 'examples'], runtime);
+// Not examples/: nothing in the runtime reads it (the repository's CI uses its own copy).
+archive(['SKILL.md', 'LICENSE', 'NOTICE.md', 'package.json', 'package-lock.json', 'bootstrap', 'guidance', 'references', 'scripts'], runtime);
 writeFileSync(join(runtime, 'SKILL.md'), readFileSync(join(here, 'SKILL.md.template'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@REVISION@', commit.slice(0, 12)).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')));
 log('npm ci --omit=dev --ignore-scripts (bundled node)');
 // npm gets a clean environment, keeping only how this machine reaches the network (proxy and certificate settings).
 const networkEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(https?_proxy|no_proxy|all_proxy|node_extra_ca_certs|ssl_cert_file|ssl_cert_dir)$/i.test(key)));
 const npmrc = join(work, 'npmrc'); writeFileSync(npmrc, '');
 run(nodeBin, [join(nodeHome, 'lib/node_modules/npm/bin/npm-cli.js'), 'ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--no-update-notifier', '--cache', join(work, 'npm-cache'), '--userconfig', npmrc], { cwd: runtime, env: { ...networkEnv, HOME: work, PATH: `${join(nodeHome, 'bin')}:/usr/bin:/bin:/usr/sbin:/sbin` }, stdio: ['ignore', 'inherit', 'inherit'] });
+pruneNodeModules(join(runtime, 'node_modules'));
 
 // Guidance pinned to this zip: the full entry and references of the same commit, read offline by sync-guidance start.
 archive(['SKILL.md', 'references', 'guidance'], guidance);
@@ -123,14 +134,16 @@ for (const file of readdirSync(join(here, 'wrappers'))) { copyFileSync(join(here
 
 // Harness Brand, the brand packs and the Python wheels its rebranding installs offline.
 const brandBundle = stageBrands();
+// Python: what the wheels download needed is no longer, so the interpreter is trimmed to what runs.
+prunePython(join(vendor, 'python'));
 
 // Licenses and notices.
-const python = { license: join(vendor, 'python', 'lib', 'python3.12', 'LICENSE.txt') };
+const python = { license: join(vendor, 'python', 'lib', `python${pyLine}`, 'LICENSE.txt') };
 if (!existsSync(python.license)) fail('Python license file not found in the python-build-standalone archive.');
 const copyLicense = (from, to) => { mkdirSync(dirname(to), { recursive: true }); copyFileSync(from, to); return to.slice(payload.length + 1); };
 const notices = [
   { component: 'Node.js', version: pins.NODE_VERSION, license: 'MIT (and the bundled dependency licenses listed in the file)', source: `https://nodejs.org/dist/v${pins.NODE_VERSION}/`, files: [copyLicense(join(vendor, 'node', 'LICENSE'), join(licenses, 'node', 'LICENSE'))] },
-  { component: 'Python (python-build-standalone)', version: pins.PYTHON_VERSION, license: 'PSF-2.0; the build also links third-party libraries (OpenSSL, SQLite, libffi, xz, zlib, bzip2, ncurses, readline/libedit, Tcl/Tk), documented at https://gregoryszorc.com/docs/python-build-standalone/main/running.html#licensing', source: 'https://github.com/astral-sh/python-build-standalone', files: [copyLicense(python.license, join(licenses, 'python', 'LICENSE.txt'))] },
+  { component: 'Python (python-build-standalone)', version: pins.PYTHON_VERSION, license: 'PSF-2.0; the build also links third-party libraries (OpenSSL, SQLite, libffi, xz, zlib, bzip2, ncurses, readline/libedit; Tcl/Tk is removed from this bundle), documented at https://gregoryszorc.com/docs/python-build-standalone/main/running.html#licensing', source: 'https://github.com/astral-sh/python-build-standalone', files: [copyLicense(python.license, join(licenses, 'python', 'LICENSE.txt'))] },
   { component: 'Google Cloud CLI', version: pins.GCLOUD_VERSION, license: 'Apache-2.0 and the component licenses in the file', source: 'https://cloud.google.com/sdk', files: [copyLicense(join(vendor, 'gcloud', 'LICENSE'), join(licenses, 'gcloud', 'LICENSE'))] },
   ...poppler.notices.map(item => ({ ...item, files: item.files.map(file => copyLicense(file, join(licenses, 'poppler', item.formula, basename(file)))) })),
   ...brandBundle.notices,
@@ -166,6 +179,44 @@ for (const [tool, args] of [['node', ['--version']], ['python3', ['--version']],
   if (result.status !== 0) fail(`${tool} does not run from the bundle: ${(result.stderr || result.stdout || String(result.error)).split('\n')[0]}`);
   log(`  ${tool}: ${(result.stdout.trim() || result.stderr.trim()).split('\n')[0]}`);
 }
+// The trimmed gcloud still has the commands Harness Slides and Harness Brand use (sign-in, tokens, accounts, config).
+for (const args of [['auth', 'list'], ['auth', 'login', '--help'], ['auth', 'print-access-token', '--help'], ['config', 'list'], ['info', '--format=value(basic.version)']]) {
+  const result = spawnSync(join(payload, 'bin', 'gcloud'), args, { env: bare, encoding: 'utf8', input: '' });
+  if (result.status !== 0) fail(`gcloud ${args.join(' ')} does not run from the bundle: ${(result.stderr || result.stdout || String(result.error)).trim().split('\n')[0]}`);
+}
+log('  gcloud auth list, auth login --help, auth print-access-token --help, config list, info: ok');
+// The sign-in code exchange and the token refresh run as far as they can without an account: a bogus code and a dummy
+// refresh token must be refused by Google (or fail on the network), never on a missing module.
+for (const [args, input] of [[['auth', 'login', '--enable-gdrive-access', '--force', '--no-launch-browser'], '4/bogus-harness-bundle-check\n'], [['auth', 'activate-refresh-token', 'bundle-check@example.com', '1//dummy-harness-bundle-check'], '']]) {
+  const home = mkdtempSync(join(tmpdir(), 'harness-bundle-gcloud-'));
+  try {
+    const result = spawnSync(join(payload, 'bin', 'gcloud'), args, { env: { ...bare, HOME: home }, encoding: 'utf8', input, timeout: 120000 });
+    const output = `${result.stdout}\n${result.stderr}`;
+    if (/ImportError|ModuleNotFoundError|No module named|gcloud crashed/.test(output)) fail(`gcloud ${args.slice(0, 2).join(' ')} hit a missing module: ${output.trim().split('\n').filter(line => /Error|crashed|module/.test(line)).slice(-2).join(' ')}`);
+    if (result.status === 0) fail(`gcloud ${args.slice(0, 2).join(' ')} accepted a bogus credential.`);
+    log(`  gcloud ${args.slice(0, 2).join(' ')} with a bogus ${input ? 'code' : 'refresh token'}: ${(output.split('\n').find(line => /^ERROR/.test(line)) ?? output.trim().split('\n').pop()).slice(0, 120)}`);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+}
+// The trimmed Python keeps a single interpreter, python3, and nothing loads the removed libpython.
+const pythonBins = readdirSync(join(vendor, 'python', 'bin'));
+if (JSON.stringify(pythonBins) !== '["python3"]') fail(`vendor/python/bin should hold only python3, not ${pythonBins.join(', ')}`);
+// The trimmed node_modules still load: each runtime dependency is imported with the bundled node.
+const runtimeDeps = Object.keys(JSON.parse(readFileSync(join(runtime, 'package.json'), 'utf8')).dependencies ?? {});
+execFileSync(join(payload, 'bin', 'node'), ['--input-type=module', '-e', 'for (const name of process.argv.slice(1)) await import(name);', ...runtimeDeps], { cwd: runtime, env: bare, encoding: 'utf8' });
+log(`  runtime packages load: ${runtimeDeps.join(', ')}`);
+// A deck renders with the trimmed node_modules: the repository's example composition (not shipped), compiled and
+// rendered by the bundled harness-slides.
+{
+  const deck = mkdtempSync(join(tmpdir(), 'harness-bundle-deck-')), cli = join(payload, 'bin', 'harness-slides');
+  try {
+    writeFileSync(join(deck, 'composition.json'), run('git', ['-C', repo, 'show', 'HEAD:examples/composition.json']));
+    execFileSync(cli, ['compose', 'compile', '--file', join(deck, 'composition.json'), '--output', join(deck, 'compiled')], { cwd: deck, env: bare, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    const rendered = JSON.parse(execFileSync(cli, ['compose', 'render', '--file', join(deck, 'compiled'), '--output', join(deck, 'deck.pptx')], { cwd: deck, env: bare, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+    if (!(rendered.slides >= 1) || !existsSync(join(deck, 'deck.pptx'))) fail('compose render made no deck.');
+    log(`  compose compile + render: ${rendered.slides} slide(s), ${(statSync(join(deck, 'deck.pptx')).size / 1024).toFixed(0)} KB`);
+  } catch (error) { fail(`A deck does not render with the bundled runtime: ${String(error.stderr || error.message).trim().split('\n').slice(-2).join(' ')}`); }
+  finally { rmSync(deck, { recursive: true, force: true }); }
+}
 for (const file of [...readdirSync(join(vendor, 'poppler', 'bin')).map(f => join(vendor, 'poppler', 'bin', f)), ...readdirSync(join(vendor, 'poppler', 'lib')).map(f => join(vendor, 'poppler', 'lib', f))]) {
   if (/\/opt\/homebrew|\/usr\/local|@@HOMEBREW/.test(run('otool', ['-L', file]) + run('otool', ['-l', file]).split('\n').filter(line => line.includes(' path ')).join('\n'))) fail(`${basename(file)} still refers to Homebrew`);
 }
@@ -178,6 +229,13 @@ for (const args of [['--from-dir', guidance], []]) {
 }
 checkBrands(bare);
 rmSync(project, { recursive: true, force: true }); rmSync(bare.HOME, { recursive: true, force: true });
+// Bytecode the self-checks wrote is not shipped: Python writes it again where it runs.
+removeAll(payload, (name, isDir) => isDir && name === '__pycache__');
+// A digest per component, last, over the payload exactly as zipped: install.sh compares them with the installed
+// bundle.json and copies only the components that changed.
+const components = componentDigests(payload);
+writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(payload, 'bundle.json'), 'utf8')), components }, null, 2) + '\n');
+log(`components: ${Object.keys(components).length} (${Object.keys(components).join(', ')})`);
 
 // Zip.
 const zip = join(out, `${name}.zip`); rmSync(zip, { force: true }); rmSync(zip + '.sha256', { force: true });
@@ -214,8 +272,8 @@ function checkMinMacOS(root, floor) {
 }
 
 // Replaces each symbolic link under root with a copy of the file it names. npm's .bin links are dropped (nothing runs
-// them), and so are links to folders inside test fixtures (gcloud's gsutil carries two). Any other link to a folder, or
-// to anything outside root, stops the build.
+// them), and so are links to folders inside test fixtures (gsutil carried two before pruneGcloud removed it). Any other
+// link to a folder, or to anything outside root, stops the build.
 function flattenLinks(root) {
   const realRoot = realpathSync(root);
   let copied = 0, dropped = 0;
@@ -237,6 +295,109 @@ function flattenLinks(root) {
   };
   walk(root);
   log(`symbolic links: ${copied} replaced by copies, ${dropped} dropped`);
+}
+
+// The payload's components, the units install.sh replaces on an upgrade: each entry of the payload, except bundle.json
+// (written last by the install) and vendor/, whose tools (node, python, gcloud, poppler) are components of their own.
+// Each gets a sha256 over its sorted relative paths, each file's executable bit, size and contents, with its file count
+// and size.
+function componentDigests(root) {
+  const entries = readdirSync(root).filter(name => name !== 'bundle.json' && name !== 'vendor').concat(readdirSync(join(root, 'vendor')).map(name => `vendor/${name}`)).sort();
+  const result = {};
+  for (const rel of entries) {
+    const hash = createHash('sha256'), base = join(root, rel);
+    let files = 0, bytes = 0;
+    const add = (path, name) => {
+      const st = lstatSync(path);
+      if (st.isSymbolicLink()) fail(`${path} is a link; components hold regular files only.`);
+      if (st.isDirectory()) { hash.update(`d ${name}\0`); for (const child of readdirSync(path).sort()) add(join(path, child), name ? `${name}/${child}` : child); return; }
+      hash.update(`f ${name}\0${st.mode & 0o111 ? 'x' : '-'}\0${st.size}\0`); hash.update(readFileSync(path)); files++; bytes += st.size;
+    };
+    add(base, '');
+    result[rel] = { sha256: hash.digest('hex'), files, bytes };
+    // install.sh fills in runtime/SKILL.md (@BUNDLE@), so its size on disk differs from the zip's: listed apart, for
+    // install.sh's check that a reused component is still as installed.
+    if (rel === 'runtime') result[rel].rewritten = { 'SKILL.md': statSync(join(base, 'SKILL.md')).size };
+  }
+  return result;
+}
+
+// Removes every file or folder under root for which drop(name, isDirectory, relativePath) is true; returns bytes removed.
+function removeAll(root, drop) {
+  let bytes = 0;
+  const size = path => { const st = lstatSync(path); return st.isDirectory() ? readdirSync(path).reduce((sum, f) => sum + size(join(path, f)), 0) : st.size; };
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name), isDir = entry.isDirectory();
+      if (drop(entry.name, isDir, path.slice(root.length + 1))) { bytes += size(path); rmSync(path, { recursive: true, force: true }); continue; }
+      if (isDir) walk(path);
+    }
+  };
+  walk(root);
+  return bytes;
+}
+function mb(bytes) { return `${(bytes / 1024 / 1024).toFixed(0)} MB`; }
+
+// The Google Cloud CLI cut down to what Harness Slides and Harness Brand run: gcloud auth login --enable-gdrive-access,
+// auth print-access-token, auth list, config, version and info. Kept: lib/surface's auth, config, components and topic
+// groups and its top-level commands; the generated API clients that sign-in and project checks use (Cloud Resource
+// Manager, IAM, IAM Credentials, Service Usage). Removed: gsutil, bq, the App Engine tools and their launchers, every
+// other command group and API client, the declarative-command schemas, the libraries only those use, shell completion
+// data, release notes and the Linux packaging files.
+function pruneGcloud(root) {
+  const keepSurface = new Set(['auth', 'config', 'components', 'topic']);
+  const keepApis = new Set(['cloudresourcemanager', 'iam', 'iamcredentials', 'serviceusage']);
+  const dropThirdParty = new Set(['kubernetes', 'dulwich', 'boto3', 'botocore', 's3transfer', 'containerregistry', 'pubsublite', 'ml_sdk', 'gae_ext_runtime']);
+  const dropPaths = new Set(['platform/gsutil', 'platform/bq', 'platform/ext-runtime', 'bin/gsutil', 'bin/bq', 'bin/java_dev_appserver.sh', 'bin/dev_appserver.py', 'bin/docker-credential-gcloud', 'bin/git-credential-gcloud.sh', 'bin/gcloud-crc32c', 'bin/bootstrapping', 'data', 'RELEASE_NOTES', 'rpm', 'deb', 'install.sh', 'install.bat', 'completion.bash.inc', 'completion.zsh.inc', 'path.bash.inc', 'path.fish.inc', 'path.zsh.inc', 'lib/googlecloudsdk/schemas', 'lib/googlecloudsdk/generated_clients/gapic_clients', 'lib/googlecloudsdk/generated_clients/gapic_wrappers']);
+  for (const path of ['bin/gcloud', 'lib/gcloud.py', 'lib/surface/auth/login.py', 'lib/surface/auth/print_access_token.py', 'lib/googlecloudsdk/generated_clients/apis/apis_map.py']) if (!existsSync(join(root, path))) fail(`gcloud ${pins.GCLOUD_VERSION} has no ${path}; check pruneGcloud against this release.`);
+  const bytes = removeAll(root, (name, isDir, rel) => dropPaths.has(rel) || name === '__pycache__'
+    || (isDir && rel === `lib/surface/${name}` && !keepSurface.has(name))
+    || (isDir && rel === `lib/googlecloudsdk/generated_clients/apis/${name}` && !keepApis.has(name))
+    || (isDir && rel === `lib/third_party/${name}` && dropThirdParty.has(name)));
+  log(`gcloud: removed ${mb(bytes)} not used by sign-in, tokens or config`);
+}
+
+// The python-build-standalone install cut down to what runs: one interpreter, bin/python3 (the archive's python,
+// python3 and python3.x links would each become a full copy in the zip), without the shared libpython (the interpreter
+// is linked statically; nothing loads it), Tcl/Tk and tkinter, IDLE, turtledemo, the pydoc topics, the headers and
+// pkg-config files, and the base pip (venvs get theirs from ensurepip, which stays). Run after the wheels download.
+function prunePython(root) {
+  const lib = join(root, 'lib'), std = `python${pyLine}`, real = join(root, 'bin', `python${pyLine}`);
+  if (!existsSync(real) || !existsSync(join(lib, std, 'ensurepip'))) fail(`The Python archive has no bin/python${pyLine} or ensurepip; check prunePython.`);
+  for (const file of readdirSync(join(root, 'lib', std, 'lib-dynload')).map(f => join(root, 'lib', std, 'lib-dynload', f)).concat(real)) {
+    if (/libpython/.test(run('otool', ['-L', file]))) fail(`${basename(file)} loads libpython; it cannot be removed.`);
+  }
+  rmSync(join(root, 'bin', 'python3'), { force: true }); renameSync(real, join(root, 'bin', 'python3'));
+  let bytes = removeAll(join(root, 'bin'), name => name !== 'python3');
+  bytes += removeAll(root, (name, isDir, rel) => ['include', 'share', 'lib/pkgconfig', `lib/libpython${pyLine}.dylib`, `lib/${std}/tkinter`, `lib/${std}/idlelib`, `lib/${std}/turtledemo`, `lib/${std}/turtle.py`, `lib/${std}/pydoc_data`, `lib/${std}/lib2to3`].includes(rel)
+    || (rel.startsWith('lib/') && rel.split('/').length === 2 && /^(libtcl|libtk|itcl|tcl\d|tk\d|thread\d)/.test(name))
+    || (rel.startsWith(`lib/${std}/lib-dynload/`) && name.startsWith('_tkinter.'))
+    || (rel.startsWith(`lib/${std}/site-packages/`) && rel.split('/').length === 4 && /^pip([-.]|$)/.test(name))
+    || name === '__pycache__');
+  log(`python: removed ${mb(bytes)} (duplicate interpreters, libpython, Tcl/Tk, IDLE, headers, base pip)`);
+}
+
+// npm packages without what only editors, docs and tests use: source maps, TypeScript declarations, readmes and
+// changelogs, a package's own test, docs and .github folders, and the type-only packages (@types, undici-types). The
+// self-check then imports each runtime dependency.
+function pruneNodeModules(root) {
+  const packageRoot = rel => /^(?:.+\/node_modules\/)?(?:@[^/]+\/)?[^/@][^/]*$/.test(rel);
+  // A readme or changelog stays when its package's own code names it (it may read the file).
+  const code = new Map();
+  const packageCode = dir => {
+    if (!code.has(dir)) {
+      let text = '';
+      const walk = d => { for (const e of readdirSync(d, { withFileTypes: true })) { if (e.isDirectory()) { if (e.name !== 'node_modules') walk(join(d, e.name)); } else if (/\.(c|m)?js$/.test(e.name)) text += readFileSync(join(d, e.name), 'utf8'); } };
+      walk(dir); code.set(dir, text);
+    }
+    return code.get(dir);
+  };
+  const named = path => { let dir = dirname(path); while (dir.startsWith(root + '/') && !existsSync(join(dir, 'package.json'))) dir = dirname(dir); return packageCode(dir).includes(basename(path)); };
+  const bytes = removeAll(root, (name, isDir, rel) => isDir
+    ? (['@types', 'undici-types'].includes(name) && (rel === name || rel.endsWith(`/node_modules/${name}`)))
+      || (['test', 'tests', '__tests__', 'docs', '.github'].includes(name) && packageRoot(dirname(rel)))
+    : /\.(map|d\.ts|d\.mts|d\.cts)$/.test(name) || (/^(readme|changelog|history|changes)(\.(md|markdown|txt|rst))?$/i.test(name) && !named(join(root, rel))));
+  log(`node_modules: removed ${mb(bytes)} of source maps, type declarations, docs and tests`);
 }
 
 // Poppler and every library it loads, from Homebrew's bottles for macOS 15 (arm64_sequoia), pinned with their sha256 in
@@ -391,11 +552,14 @@ function stageBrands() {
   const hbSkip = path => [join(hb, 'rebrand', '.venv'), join(hb, 'rebrand', '.state'), join(hb, 'rebrand', 'runs'), join(hb, 'brand-skills'), join(hb, 'tests')].includes(path);
   copyTree(hb, hbTarget, hbSkip);
   // The brands: each brand's pack/, rebrand/, apply-brand/ and sources/ (pack check verifies the sealed sources), the
-  // shared icon libraries, README.md and VERSION. Not the brands repository's .git, docs/ or scripts/.
+  // shared icon libraries' library.zip, README.md and VERSION. Not the brands repository's .git, docs/ or scripts/.
   const brandsTarget = join(payload, 'brands');
   mkdirSync(brandsTarget, { recursive: true });
   for (const { id } of brands) for (const part of ['pack', 'rebrand', 'apply-brand', 'sources']) if (existsSync(join(data, id, part))) copyTree(join(data, id, part), join(brandsTarget, id, part));
-  copyTree(join(data, 'icon-libraries'), join(brandsTarget, 'icon-libraries'));
+  // Icon libraries: Harness Brand reads only each library's library.zip (pack check, the icon worker); its sources/ and
+  // contact-sheet.svg are for rebuilding and reviewing the library in the brands folder.
+  const iconsRoot = join(data, 'icon-libraries');
+  copyTree(iconsRoot, join(brandsTarget, 'icon-libraries'), path => { const rel = path.slice(iconsRoot.length + 1).split('/'); return rel.length === 2 && (rel[1] === 'sources' || rel[1] === 'contact-sheet.svg'); });
   for (const file of ['README.md', 'VERSION']) if (existsSync(join(data, file))) copyFileSync(join(data, file), join(brandsTarget, file));
   // The names of the brand shortcut skills, for install.sh to check before it changes anything (plain text: it reads
   // this before the bundled node may run).
@@ -405,16 +569,19 @@ function stageBrands() {
   mkdirSync(join(payload, 'installer'), { recursive: true });
   copyFileSync(join(here, 'rewrite-harness-brand.mjs'), join(payload, 'installer', 'rewrite-harness-brand.mjs'));
 
-  // Wheels for the rebranding runtime, downloaded with the bundled Python 3.12 for macOS arm64, binary only.
+  // Wheels for the rebranding runtime, downloaded with the bundled Python for macOS arm64, binary only.
   const wheels = join(payload, 'wheels');
   mkdirSync(wheels, { recursive: true });
-  log('pip download (bundled python 3.12, macOS arm64 wheels)');
-  run(join(vendor, 'python', 'bin', 'python3'), ['-m', 'pip', 'download', '--no-cache-dir', '--disable-pip-version-check', '--only-binary=:all:', '--platform', 'macosx_11_0_arm64', '--python-version', '3.12', '--implementation', 'cp', '--abi', 'cp312', '-r', join(hbTarget, 'rebrand', 'requirements.txt'), '-d', wheels],
+  log(`pip download (bundled python ${pyLine}, macOS arm64 wheels)`);
+  run(join(vendor, 'python', 'bin', 'python3'), ['-m', 'pip', 'download', '--no-cache-dir', '--disable-pip-version-check', '--only-binary=:all:', '--platform', 'macosx_11_0_arm64', '--python-version', pyLine, '--implementation', 'cp', '--abi', pyTag, '-r', join(hbTarget, 'rebrand', 'requirements.txt'), '-d', wheels],
     { env: { ...networkEnv, HOME: work, PIP_CONFIG_FILE: '/dev/null', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, stdio: ['ignore', 'pipe', 'inherit'] });
   const wheelFiles = {};
   for (const file of readdirSync(wheels).sort()) {
     if (!/\.whl$/.test(file)) fail(`pip download left ${file}, which is not a wheel.`);
-    if (!/-(cp312|py3|py2\.py3)-(cp312|none|abi3)-(macosx_\d+_\d+_(arm64|universal2)|any)\.whl$/.test(file)) fail(`${file} is not a cp312 macOS arm64 or pure-Python wheel.`);
+    // This Python's own tag, a stable-ABI wheel for an older 3.x, or pure Python; macOS arm64 (or universal2) or any.
+    const [, py, abi] = /-([\w.]+)-([\w.]+)-[\w.]+\.whl$/.exec(file) ?? [];
+    const fits = (py === pyTag && abi === pyTag) || (/^cp3\d+$/.test(py ?? '') && Number(py.slice(3)) <= Number(pyTag.slice(3)) && abi === 'abi3') || (/^(py3|py2\.py3)$/.test(py ?? '') && abi === 'none');
+    if (!fits || !/-(macosx_\d+_\d+_(arm64|universal2)|any)\.whl$/.test(file)) fail(`${file} is not a ${pyTag} macOS arm64 or pure-Python wheel.`);
     wheelFiles[file] = sha256(join(wheels, file));
   }
   log(`  ${Object.keys(wheelFiles).length} wheels: ${Object.keys(wheelFiles).join(', ')}`);

@@ -62,6 +62,8 @@ runtime="$dest/runtime"
 aside_prefix="$HOME/.claude/harness-slides.before-bundle."
 staging_prefix="$parent/.Harness Slides Bundle.installing."
 previous_prefix="$parent/.Harness Slides Bundle.previous."
+# An upgrade that replaces only the changed components moves the replaced ones here until it has finished.
+replaced_prefix="$parent/.Harness Slides Bundle.replaced."
 
 # Harness Brand: where its own installer puts it, the file that records its brands folder, and the skills folders it
 # links into. What the bundle set up, and what it replaced, is kept in an install record outside the bundle folder
@@ -131,9 +133,31 @@ clean_stale() {
     newest="$item"
   done
   if [ -n "$newest" ] && [ ! -e "$dest" ]; then mv "$newest" "$dest"; say "Restored the previous bundle left by a stopped install."; fi
-  for item in "$previous_prefix"* "$staging_prefix"*; do
+  # A stopped component upgrade: unless it had finished (done), every earlier component it had moved aside goes back,
+  # replacing any new one already moved in, so the install is the earlier one again (its bundle.json was not yet
+  # changed). What cannot be put back is kept, with a warning to run install.sh again.
+  local part restored failed keep=""
+  for item in "$replaced_prefix"*; do
+    [ -d "$item" ] || continue
+    pid="${item##*.}"; if kill -0 "$pid" 2>/dev/null; then continue; fi
+    [ ! -f "$item/done" ] && [ -f "$item/moved.txt" ] && [ -d "$dest" ] || continue
+    restored=0 failed=0
+    while IFS= read -r part; do
+      [ -n "$part" ] && [ -e "$item/parts/$part" ] || continue
+      if rm -rf "${dest:?}/${part:?}" && mkdir -p "$(dirname "$dest/$part")" && mv "$item/parts/$part" "$dest/$part"; then restored=$((restored + 1)); else failed=1; fi
+    done < "$item/moved.txt"
+    if [ "$failed" = 1 ]; then
+      keep="$keep
+$item"
+      say "WARNING: an upgrade that was stopped left $dest incomplete, and not every earlier component could be put back (they are kept in $item). This install goes on and replaces what it needs; if it stops too, run ./install.sh again."
+    elif [ "$restored" -gt 0 ]; then
+      say "An upgrade that was stopped had replaced part of $dest: put back its $restored earlier component(s), so it is the earlier install again before this one goes on."
+    fi
+  done
+  for item in "$previous_prefix"* "$staging_prefix"* "$replaced_prefix"*; do
     [ -e "$item" ] || continue
     pid="${item##*.}"; if kill -0 "$pid" 2>/dev/null; then continue; fi
+    if printf '%s\n' "$keep" | grep -Fxq -- "$item"; then continue; fi
     rm -rf "$item"; say "Removed a leftover from a stopped install: $item"
   done
 }
@@ -519,32 +543,179 @@ mkdir -p "$parent"
 clean_stale
 staging="$staging_prefix$$"
 old="$previous_prefix$$"
-rm -rf "$staging" "$old"
-# On any exit before the swap is complete: drop the new copy, and put the previous install back if it was moved.
-on_exit() { rm -rf "$staging"; if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest" && say "Put the previous install back at $dest."; fi; }
-trap on_exit EXIT
-if ! ditto "$payload" "$staging"; then
-  die "Could not copy the bundle from $here. Nothing was installed or changed. If this folder is on a shared or network drive (a virtual machine's shared folder, a file server, a cloud-synced folder), copy the zip to this Mac's own disk, for example Downloads, unzip it there and run ./install.sh again."
+replaced="$replaced_prefix$$"
+rm -rf "$staging" "$old" "$replaced"
+copy_failed="Could not copy the bundle from $here. Nothing was installed or changed. If this folder is on a shared or network drive (a virtual machine's shared folder, a file server, a cloud-synced folder), copy the zip to this Mac's own disk, for example Downloads, unzip it there and run ./install.sh again."
+mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1048576 }'; }
+# What a replaced component holds that is not the bundle's: copied from the installed $dest into the new copy in
+# $staging before the swap, for each of the two components that is being replaced (staged). brands/ is Harness Brand's
+# brands folder: a brand folder that neither this bundle nor the installed one carries (one added by hand) is kept.
+# harness-brand/: rebranding state and runs (rebrand/.state, rebrand/runs, and .state or runs at its top) are kept;
+# rebrand/.venv is not (Harness Brand's setup makes it again for the new requirements). $1: a node that runs here.
+carry_over() {
+  local node="$1" dir name ours
+  if [ -d "$staging/brands" ] && [ -d "$dest/brands" ]; then
+    ours="$("$node" -e 'try { const read = f => (JSON.parse(require("fs").readFileSync(f, "utf8")).brands || {}).ids || []; console.log([...read(process.argv[1]), ...read(process.argv[2])].join("\n")); } catch {}' "$dest/bundle.json" "$payload/bundle.json" 2>/dev/null || true)"
+    for dir in "$dest/brands"/*/; do
+      [ -d "$dir" ] || continue
+      name="$(basename "$dir")"
+      [ -e "$staging/brands/$name" ] && continue
+      if printf '%s\n' "$ours" | grep -Fxq -- "$name"; then continue; fi
+      ditto "$dest/brands/$name" "$staging/brands/$name" || { say "  FAILED: could not keep brands/$name."; return 1; }
+      say "  kept      brands/$name (a brand folder this bundle does not carry)"
+    done
+  fi
+  if [ -d "$staging/harness-brand" ] && [ -d "$dest/harness-brand" ]; then
+    for name in rebrand/.state rebrand/runs .state runs; do
+      [ -e "$dest/harness-brand/$name" ] && [ ! -e "$staging/harness-brand/$name" ] || continue
+      mkdir -p "$(dirname "$staging/harness-brand/$name")" && ditto "$dest/harness-brand/$name" "$staging/harness-brand/$name" || { say "  FAILED: could not keep harness-brand/$name."; return 1; }
+      say "  kept      harness-brand/$name (rebranding state)"
+    done
+  fi
+  return 0
+}
+
+# Which components to copy. An earlier bundle whose bundle.json lists component digests (1.7.0 and later) keeps each
+# component whose digest is unchanged and still in place; the others are copied. The installed bundle's node compares
+# them (it already runs here; the new one is still quarantined). No earlier bundle, an earlier one without digests, or
+# a comparison that does not work: the whole bundle is copied, as before.
+plan=""
+if [ -f "$dest/bundle.json" ] && [ -x "$dest/vendor/node/bin/node" ]; then
+  plan="$("$dest/vendor/node/bin/node" -e '
+const fs = require("fs"), path = require("path"), [installed, incoming, dest] = process.argv.slice(1);
+const was = JSON.parse(fs.readFileSync(installed, "utf8")).components, now = JSON.parse(fs.readFileSync(incoming, "utf8")).components;
+const ok = c => c && typeof c === "object" && !Array.isArray(c) && Object.entries(c).every(([p, v]) => /^(vendor\/)?[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(p) && !p.includes("..") && v && /^[0-9a-f]{64}$/.test(v.sha256) && Number.isInteger(v.bytes) && Number.isInteger(v.files));
+if (!ok(was) || !ok(now)) process.exit(0);
+// Whether the installed copy still has the files and bytes the installed bundle.json records: bytecode Python wrote
+// and .DS_Store are not counted, and a file install.sh rewrote (runtime/SKILL.md) counts but its size does not.
+const intact = (p, v) => {
+  const rewritten = v.rewritten || {}, root = path.join(dest, p);
+  let files = 0, bytes = 0;
+  const walk = (abs, rel) => {
+    const st = fs.lstatSync(abs);
+    if (st.isDirectory()) { for (const name of fs.readdirSync(abs)) if (name !== "__pycache__" && name !== ".DS_Store") walk(path.join(abs, name), rel ? rel + "/" + name : name); return; }
+    files++; if (!(rel in rewritten)) bytes += st.size;
+  };
+  try { walk(root, ""); } catch { return false; }
+  return files === v.files && bytes === v.bytes - Object.values(rewritten).reduce((a, b) => a + b, 0);
+};
+const lines = Object.entries(now).map(([p, v]) => {
+  const why = !was[p] ? "new" : was[p].sha256 !== v.sha256 ? "changed" : !fs.existsSync(path.join(dest, p)) ? "missing" : !intact(p, was[p]) ? "changed on disk" : "";
+  return `${why ? "copy" : "reuse"}\t${v.bytes}\t${p}\t${why}`;
+});
+for (const p of Object.keys(was)) if (!(p in now)) lines.push(`remove\t${was[p].bytes}\t${p}\t`);
+console.log(lines.join("\n"));
+' "$dest/bundle.json" "$payload/bundle.json" "$dest" 2>/dev/null || true)"
 fi
-# Files from a downloaded zip carry macOS's quarantine flag, which stops the bundled tools from running.
-# It is removed from this bundle's own installed folder only.
-xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true
-say "Removed the macOS download quarantine flag from the installed bundle folder only."
-# The skill entry names the installed folder, so Claude Code runs the bundled tools by full path.
-"$staging/vendor/node/bin/node" -e '
+
+if [ -n "$plan" ]; then
+  # Only the changed components: each is copied beside the install, then the old one is moved aside and the new one
+  # moved in; bundle.json is written last. If anything fails, every component moved so far goes back, so the earlier
+  # install is as it was. The ones moved aside are deleted once the upgrade has finished.
+  moved="" placed="" copied_bytes=0 reused_bytes=0 copied_n=0 reused_n=0
+  # Puts back every earlier component moved aside and removes what was moved in; true when nothing is left to undo.
+  # A part that cannot be put back stays listed (and in $replaced), for another try and for clean_stale.
+  undo_parts() {
+    local part left_moved="" left_placed=""
+    rm -f "$replaced/done"
+    while IFS= read -r part; do
+      [ -n "$part" ] || continue
+      if printf '%s\n' "$moved" | grep -Fxq -- "$part"; then continue; fi
+      rm -rf "${dest:?}/${part:?}" || left_placed="$left_placed
+$part"
+    done <<< "$placed"
+    while IFS= read -r part; do
+      [ -n "$part" ] && [ -e "$replaced/parts/$part" ] || continue
+      if rm -rf "${dest:?}/${part:?}" && mv "$replaced/parts/$part" "$dest/$part"; then :; else left_moved="$left_moved
+$part"; fi
+    done <<< "$moved"
+    moved="$left_moved" placed="$left_placed"
+    [ -z "$moved$placed" ]
+  }
+  undo_failed="not every earlier component could be put back into $dest; they are kept in $replaced. Run ./install.sh again: it puts them back or finishes the upgrade."
+  on_exit() {
+    rm -rf "${staging:?}"
+    if [ -n "$moved$placed" ] && ! undo_parts; then say "WARNING: $undo_failed"; return; fi
+    rm -rf "${replaced:?}"
+  }
+  trap on_exit EXIT
+  mkdir -p "$staging" "$replaced/parts" || die "$copy_failed"
+  : > "$replaced/moved.txt"
+  while IFS="$tab" read -r action bytes part why; do
+    case "$action" in
+      reuse) say "  reused    $part ($(mb "$bytes"))"; reused_bytes=$((reused_bytes + bytes)); reused_n=$((reused_n + 1)) ;;
+      copy)
+        mkdir -p "$(dirname "$staging/$part")" && ditto "$payload/$part" "$staging/$part" || die "$copy_failed"
+        say "  replaced  $part ($(mb "$bytes"), $why)"; copied_bytes=$((copied_bytes + bytes)); copied_n=$((copied_n + 1)) ;;
+      remove) say "  removed   $part (not in this bundle)" ;;
+    esac
+  done <<< "$plan"
+  xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true
+  say "Removed the macOS download quarantine flag from the copied components only."
+  if [ -f "$staging/runtime/SKILL.md" ]; then
+    "$dest/vendor/node/bin/node" -e '
+const fs = require("fs"), [file, bundle] = process.argv.slice(1);
+fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("@BUNDLE@").join(bundle));
+' "$staging/runtime/SKILL.md" "$dest" || die "Could not prepare the new runtime. Nothing was installed or changed."
+  fi
+  carry_over "$dest/vendor/node/bin/node" || die "Nothing was installed or changed."
+  swap_failed() {
+    if undo_parts; then die "Could not move $1 into place. The previous install is back as it was at $dest; nothing else changed."
+    else die "Could not move $1 into place, and $undo_failed"; fi
+  }
+  while IFS="$tab" read -r action bytes part why; do
+    case "$action" in copy|remove) ;; *) continue ;; esac
+    if [ -e "$dest/$part" ]; then
+      # Listed before it moves, so a run stopped in between still knows where to look.
+      printf '%s\n' "$part" >> "$replaced/moved.txt" || swap_failed "$part"
+      moved="$moved
+$part"
+      mkdir -p "$(dirname "$replaced/parts/$part")" && mv "$dest/$part" "$replaced/parts/$part" || swap_failed "$part"
+    fi
+    if [ "$action" = copy ]; then
+      placed="$placed
+$part"
+      mkdir -p "$(dirname "$dest/$part")" && mv "$staging/$part" "$dest/$part" || swap_failed "$part"
+    fi
+  done <<< "$plan"
+  # Marked done before bundle.json changes: a run stopped after this point leaves the new components, which a later
+  # install compares against the older bundle.json and copies again.
+  : > "$replaced/done" || swap_failed bundle.json
+  { cp "$payload/bundle.json" "$dest/.bundle.json.new" && mv "$dest/.bundle.json.new" "$dest/bundle.json"; } || { rm -f "$dest/.bundle.json.new"; swap_failed bundle.json; }
+  moved="" placed=""
+  trap - EXIT
+  rm -rf "${staging:?}" "${replaced:?}"
+  say "Copied $copied_n changed components ($(mb "$copied_bytes")); reused $reused_n unchanged ($(mb "$reused_bytes"))."
+else
+  if [ -f "$dest/bundle.json" ]; then say "  The installed bundle has no component digests: copying the whole bundle."; fi
+  # On any exit before the swap is complete: drop the new copy, and put the previous install back if it was moved.
+  on_exit() { rm -rf "$staging"; if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest" && say "Put the previous install back at $dest."; fi; }
+  trap on_exit EXIT
+  if ! ditto "$payload" "$staging"; then
+    die "$copy_failed"
+  fi
+  # Files from a downloaded zip carry macOS's quarantine flag, which stops the bundled tools from running.
+  # It is removed from this bundle's own installed folder only.
+  xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true
+  say "Removed the macOS download quarantine flag from the installed bundle folder only."
+  # The skill entry names the installed folder, so Claude Code runs the bundled tools by full path.
+  "$staging/vendor/node/bin/node" -e '
 const fs = require("fs"), [file, bundle] = process.argv.slice(1);
 fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("@BUNDLE@").join(bundle));
 ' "$staging/runtime/SKILL.md" "$dest"
-if [ -e "$dest" ]; then
-  [ -f "$dest/bundle.json" ] || die "$dest exists but is not this bundle; move it aside and run again."
-  mv "$dest" "$old"
+  if [ -e "$dest" ]; then
+    [ -f "$dest/bundle.json" ] || die "$dest exists but is not this bundle; move it aside and run again."
+    carry_over "$staging/vendor/node/bin/node" || die "Nothing was installed or changed."
+    mv "$dest" "$old"
+  fi
+  if ! mv "$staging" "$dest"; then
+    if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest"; fi
+    die "Could not move the new bundle into place. The previous install, if any, is back at $dest; nothing else changed."
+  fi
+  trap - EXIT
+  rm -rf "$old"
+  say "Copied the whole bundle ($(du -sh "$dest" | cut -f1))."
 fi
-if ! mv "$staging" "$dest"; then
-  if [ -d "$old" ] && [ ! -e "$dest" ]; then mv "$old" "$dest"; fi
-  die "Could not move the new bundle into place. The previous install, if any, is back at $dest; nothing else changed."
-fi
-trap - EXIT
-rm -rf "$old"
 write_state
 say "Installed $(sed -n 's/.*"commit": *"\([^"]\{12\}\).*/\1/p' "$dest/bundle.json" | head -1) to $dest"
 if [ -n "$old_version" ]; then say "Upgraded Harness Slides bundle $old_version → $version"; fi

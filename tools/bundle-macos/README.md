@@ -33,17 +33,25 @@ The zip is built from the committed `HEAD` (uncommitted changes are left out, wi
 warning). It needs network access to nodejs.org, github.com (and its release-asset
 CDN), dl.google.com, registry.npmjs.org, pypi.org and files.pythonhosted.org. Downloads are
 cached in `dist/.cache/` and verified on every build (the wheels are downloaded each build and
-pinned by sha256 in `bundle.json`). Build time is a few minutes; the zip is about 245 MB.
+pinned by sha256 in `bundle.json`). Build time is a few minutes; the zip is about 155 MB.
 
 The build:
 
 1. Downloads the pins in `versions.env` and checks each sha256. Node and Python are
    also checked against the publisher's checksum file (`SHASUMS256.txt`, `SHA256SUMS`).
    Google publishes no checksum file for the gcloud tarball: its pin was computed on
-   first download (trust on first use). Any mismatch stops the build.
-2. Copies the runtime payload (the same folders as `scripts/install.mjs`) from `HEAD`,
-   replaces its `SKILL.md` with `SKILL.md.template`, and runs
-   `npm ci --omit=dev --ignore-scripts` with the downloaded Node.
+   first download (trust on first use). Any mismatch stops the build. The Node binary is
+   stripped of local symbols (`strip -x`) and re-signed ad hoc. gcloud is cut down to what
+   Harness Slides and Harness Brand run (`auth login --enable-gdrive-access`,
+   `auth print-access-token`, `auth list`, `config`, `version`, `info`): gsutil, bq, the other
+   command groups and API clients, the declarative schemas, the libraries only those use,
+   completion data and release notes are removed (`pruneGcloud` in `build.mjs`).
+2. Copies the runtime payload (the folders `scripts/install.mjs` copies, without
+   `examples/`, which nothing at run time reads) from `HEAD`, replaces its `SKILL.md` with
+   `SKILL.md.template`, and runs `npm ci --omit=dev --ignore-scripts` with the downloaded Node,
+   then removes the packages' source maps, type declarations, readmes and changelogs (unless the
+   package's code names the file), test and docs folders, and the type-only `@types` and
+   `undici-types`.
 3. Copies the guidance of the same commit (`SKILL.md`, `references/`, `guidance/`) into
    `runtime/bundled-guidance/` with `guidance-source.json` naming the commit. The installed
    skill starts work with `sync-guidance.mjs start --from-dir <bundle>/runtime/bundled-guidance`,
@@ -60,28 +68,42 @@ The build:
 6. Copies Harness Brand into `harness-brand/` without its installed `rebrand/.venv`,
    `rebrand/.state` and `brand-skills/` (not relocatable; the installer makes them again), and
    the brands into `brands/`: each brand's `pack/`, `rebrand/`, `apply-brand/` and `sources/`
-   (pack check verifies the sealed sources), plus `icon-libraries/`, `README.md` and `VERSION`;
+   (pack check verifies the sealed sources), plus each icon library's `library.zip` (its
+   `sources/` and `contact-sheet.svg` are for rebuilding it), `README.md` and `VERSION`;
    not the brands repository's `.git`, `docs/` or `scripts/`. `brand-shortcuts.txt` lists the
    shortcut skills from each brand's `rebrand/entry.json`. `pip download`s the rebranding
-   requirements (bundled Python 3.12, macOS arm64, binary only) into `wheels/`. `bundle.json`
-   records the Harness Brand version, the brands' `VERSION` and Git commit, and each wheel's sha256.
+   requirements (with the bundled Python, for its version and macOS arm64, binary only) into
+   `wheels/`. `bundle.json` records the Harness Brand version, the brands' `VERSION` and Git
+   commit, and each wheel's sha256. Then trims the Python: one interpreter, `bin/python3` (no
+   `python`/`python3.x` copies), no `libpython` (the interpreter is static), Tcl/Tk, tkinter,
+   IDLE, turtledemo, pydoc topics, headers or base `pip` (`ensurepip` stays, so venvs work).
 7. License texts and `THIRD_PARTY_NOTICES.md`, `install.sh` and `README.txt`.
-8. Replaces every symbolic link with a copy of its file (drops npm's `.bin` link and gcloud's
-   test-certificate links), since shared and network folders cannot copy links. Checks that
+8. Replaces every symbolic link with a copy of its file (drops npm's `.bin` link and any link
+   to a folder inside test fixtures), since shared and network folders cannot copy links. Checks that
    every binary and library in the payload supports macOS 15 (`MIN_MACOS`; `install.sh` refuses
-   older versions). Self-checks with nothing from this Mac on PATH: each tool runs, no Poppler
+   older versions). Self-checks with nothing from this Mac on PATH: each tool runs, gcloud's
+   `auth list`, `auth login --help`, `auth print-access-token --help`, `config list` and `info`
+   run, and a bogus sign-in code (`auth login`) and dummy refresh token
+   (`auth activate-refresh-token`) are refused without any Python import error,
+   the example composition compiles and renders with the trimmed `node_modules`, `vendor/python/bin` holds only `python3`, each runtime npm dependency imports, no Poppler
    file refers to Homebrew, offline guidance starts succeed both ways, the bundled Harness Brand runs and finds
-   every brand usable, and the rebranding requirements install offline from `wheels/`. Then zips
-   with `ditto`.
+   every brand usable, and the rebranding requirements install offline from `wheels/`. Then
+   removes the `__pycache__` folders the checks wrote, adds the per-component digests to
+   `bundle.json` (`components`, used by upgrades) and zips with `ditto`.
 
 ## Updating pins
 
 Edit `versions.env`: change the version, URL and sha256 together.
 
 - Node: take the `darwin-arm64.tar.gz` line from `https://nodejs.org/dist/vX.Y.Z/SHASUMS256.txt`.
-- Python: take the `cpython-3.12.*-aarch64-apple-darwin-install_only.tar.gz` line from the
-  release's `SHA256SUMS` at github.com/astral-sh/python-build-standalone.
+- Python: take the `cpython-3.X.*-aarch64-apple-darwin-install_only.tar.gz` line from the
+  release's `SHA256SUMS` at github.com/astral-sh/python-build-standalone. The wheel tag
+  (`cp3X`) follows `PYTHON_VERSION`. Pick the newest 3.X for which every pinned package in
+  Harness Brand's `rebrand/requirements.txt` and `scripts/images/requirements.txt` has a
+  macOS arm64 wheel (colleagues have no compiler): `pip download --only-binary=:all:
+  --platform macosx_11_0_arm64 --python-version 3.X --implementation cp --abi cp3X -r FILE`.
 - gcloud: download `google-cloud-cli-<version>-darwin-arm.tar.gz` and run `shasum -a 256` on it.
+  `pruneGcloud` stops the build if a file it relies on has moved; check its lists against the release.
 - LibreOffice: pick the version under `https://download.documentfoundation.org/libreoffice/stable/`, take the
   `mac/aarch64/LibreOffice_<v>_MacOS_aarch64.dmg` URL and the sha256 from `<URL>.sha256`, and set its size in MB.
 - Poppler: run the build with `--update-poppler`. It pins Homebrew's current `arm64_sequoia`
@@ -174,10 +196,30 @@ opens the browser. It ends with example prompts. It changes no shell startup fil
 system settings.
 
 A tool that fails its check, or a doctor run that fails, is reported and the install still
-reaches sign-in and the instructions; a failed tool check makes it exit 1 at the end. An
-upgrade copies the new bundle beside the old one and swaps them; if the swap fails or the
-run is stopped, the previous install is put back (now or on the next run), and leftovers
-of stopped runs are removed. `--uninstall` says where a folder moved aside by `--force` is
+reaches sign-in and the instructions; a failed tool check makes it exit 1 at the end.
+
+An upgrade over a bundle whose `bundle.json` lists component digests (1.7.0 and later) copies
+only the components that changed. `bundle.json`'s `components` gives each component (every
+entry of the payload except `bundle.json`, with `vendor/node`, `vendor/python`, `vendor/gcloud`
+and `vendor/poppler` separate) a sha256 over its sorted paths, executable bits, sizes and
+contents, plus its file count and size. The installed bundle's node compares the installed and
+new digests. A component is reused when its digest is unchanged and the installed copy still
+has the file count and size the installed `bundle.json` records (Python's `__pycache__` and
+`.DS_Store` aside; `runtime/SKILL.md`, which the install fills in, counts by name only). The
+others are copied beside the install, swapped in one by one (each old one listed in, then moved
+to, `.Harness Slides Bundle.replaced.<pid>`), and `bundle.json` is written last. If a copy or
+swap fails, every component moved so far is put back, so the earlier install is as it was; if a
+part cannot be put back, it stays in the `replaced` folder and the install says to run it again.
+If the run is stopped part way, the next run puts every earlier component back before it goes on
+(the earlier `bundle.json` is still in place); one stopped after it marked the upgrade done keeps
+the new components. A replaced `brands/` keeps any brand folder neither bundle carries (added by
+hand), and a replaced `harness-brand/` keeps `rebrand/.state` and `rebrand/runs` (not
+`rebrand/.venv`, which Harness Brand's setup rebuilds); the full copy below does the same. The
+install prints `reused`/`replaced` (with why: new, changed, missing, changed on disk)/`removed`
+per component, anything kept, and the totals copied and reused. A fresh install,
+an earlier bundle without digests (1.6.x), or a comparison that cannot run copies the whole
+bundle beside the old one and swaps them, as before; if that swap fails or the run is stopped,
+the previous install is put back (now or on the next run). Leftovers of stopped runs are removed. `--uninstall` says where a folder moved aside by `--force` is
 and offers to put it back (a y/N question in Terminal; `--restore-previous` without asking).
 
 ### Harness Brand
@@ -205,8 +247,8 @@ it did not make. A brands-folder setting changed since the last install is asked
 
 ### Upgrades and the cheat sheet
 
-Running any version's `install.sh` over an installed bundle replaces it (bundle, Harness Brand from
-the zip, brands, wheels, skill links) without asking about what the bundle itself installed, keeps
+Running any version's `install.sh` over an installed bundle replaces it (the changed components
+of the bundle, see above; Harness Brand from the zip, brands, wheels, skill links) without asking about what the bundle itself installed, keeps
 the install record of what was there before the first install, skips LibreOffice and Google sign-in
 when they are already in place, and prints `Upgraded Harness Slides bundle <old> → <new>`.
 

@@ -16,7 +16,7 @@ Template manifests may specify `id`, `format`, `useWhen` terms, `priority`,
 `default`, `enabled` and a native source file/reference. Explicit user choice
 wins. Ambiguous matches require a decision; previews do not establish authority.
 
-`tanzu-brand` keeps private assets and thin adapters; it resolves this separately
+Harness Brand keeps private assets and thin adapters; it resolves this separately
 installed runtime. New tasks fetch public instructions, while existing work
 retains its guidance revision. Each start or resume returns the runtime to use:
 run executable commands from it and set `HARNESS_SLIDES_ROOT` to it for Brand
@@ -33,7 +33,8 @@ native template authority; language contains organization naming rules separatel
 from the selected author's voice and its confirmed/provisional state. Unspecified
 company tone stays unspecified. A blog contract excludes slide geometry.
 
-Tanzu Brand holds three brands (Broadcom, Tanzu, VMware); its name selects none.
+Harness Brand holds four brands (Broadcom, Tanzu, VMware, TrueSource); its name
+selects none.
 It exposes `contract export --medium slides|blog --brand BRAND --output NEW_DIR`,
 with optional variant, delivery and an explicitly selected portable voice
 profile (`id`, `guide`, `status:provisional|confirmed`, optional `revision`). This

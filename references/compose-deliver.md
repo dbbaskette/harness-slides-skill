@@ -57,13 +57,8 @@ preview returns. Then show the user the contact sheet and the images and wait, a
 describes. The preview file and the delivered file are imports of the same
 build.
 
-With a native brand template, titles use layout placeholders. Neutral decks use
-editable titles and neutral layouts. Both use the same writer for native groups,
-attached/routed arrows, tables and charts. Google import preservation still needs
-live acceptance for the actual deck; fixture/package checks do not establish it. Read
-[review](review.md) for a design-bound review, a requested PDF export or an
+Google import preservation still needs live acceptance for the actual deck.
+Read [review](review.md) for a design-bound review, a requested PDF export or an
 editability check.
-
-Hyperlinks are not available in compositions yet. A chart is written as a
-native chart with its own workbook, so its data can be edited in PowerPoint.
-For Google Slides, check each chart in the [Google preview](google-slides.md).
+Hyperlinks are not available in compositions yet. For Google Slides, check each
+chart in the [Google preview](google-slides.md).

@@ -2,10 +2,12 @@
 
 For typed components, scenes and native-template builds, which check an approved
 proposal before they build and before the final user review. Compositions may be
-bound to the same design session: pass `--design-project CONTENT` to `compose compile`
-and `compose preview`. A whole deck lists every proposed slide, in order and with the
-same titles; a section file adds `--section` and lists a run of neighbouring ones.
-An unbound composition records approval in the presentation brief.
+bound to the same design session when their slides carry `intent` blocks: pass
+`--design-project CONTENT` to `compose compile`, which then checks the design even
+without `--output`, and `compose preview`. A whole deck lists every proposed slide, in
+order and with the same titles, and never takes `--section`; a section file adds
+`--section` and lists a run of neighbouring ones. An unbound composition, without
+`intent` blocks, needs no proposal file and records approval in the presentation brief.
 
 ## Before construction
 

@@ -10,7 +10,7 @@ agent handles the story, design, build, and visual review.
 
 ### 1. Install
 
-You need **Git**, **Node.js 20+**, **Python 3.9+**, and one of the agents above.
+You need **Git**, **Node.js 22+**, **Python 3.9+**, and one of the agents above.
 Run this in your terminal:
 
 ```sh

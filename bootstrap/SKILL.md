@@ -18,9 +18,8 @@ node "<installed-skill>/scripts/sync-guidance.mjs" start --project "<content-pro
 ```
 
 The result returns guidance entry/revision, task, and the installed runtime's
-path, version and digest. Tell the user “Using Harness Slides v<runtimeVersion>”
-and any returned `notice` once when starting or resuming. Read the entry, then
-only the references for this task.
+path, version and digest. Read the entry, which says how to announce the
+version, then only the references for this task; show any returned `notice` once.
 References are relative to the fetched guidance directory; every executable
 command uses the returned **runtime**, never the fetched directory. The AI owns
 helper JSON and commands; do not require users to run them or repeat settled intake.
