@@ -7,7 +7,9 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/harness-slides-guest.XXXXXX")"
 work="$(cd "$work" && pwd -P)"
 trap 'rm -rf "$work"' EXIT
 rm -f "$results_dir/result.txt"
-rsync -a --exclude=node_modules --exclude=.DS_Store "$source_dir/" "$work/repo/"
+# Leave local worktrees, test environments and generated bundles on the host.
+rsync -a --exclude=node_modules --exclude=.DS_Store --exclude=/.claude/ --exclude=/.worktrees/ \
+  --exclude=/.harness-slides/ --exclude=/dist/ --exclude=/results/ "$source_dir/" "$work/repo/"
 cd "$work/repo"
 printf 'OS: %s\nNode: %s\nPython: %s\nSource: %s\n' "$(sw_vers -productVersion)" "$(node --version)" "$(python3 --version)" "$(git rev-parse HEAD)" | tee "$results_dir/environment.txt"
 npm ci --ignore-scripts 2>&1 | tee "$results_dir/npm-ci.log"
@@ -28,6 +30,7 @@ await writeFile(process.argv[3], runtime + '/venv/bin/python');
 JS
 export HARNESS_IMAGE_TEST_PYTHON="$(cat "$work/image-python.txt")"
 HARNESS_BROWSER_TESTS=1 HARNESS_RENDER_TESTS=1 npm test 2>&1 | tee "$results_dir/tests.log"
+npm run docs:check 2>&1 | tee "$results_dir/docs.log"
 npm run context:check 2>&1 | tee "$results_dir/context.log"
 bash scripts/Install-Harness-Slides.sh --home "$work/home" --shared "$work/shared" 2>&1 | tee "$results_dir/installer.log"
 # Inspect the newly installed runtime through its stable address, not the source checkout.

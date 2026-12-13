@@ -1,6 +1,6 @@
 // The draft stage: an outline of what a deck says, checked and shown as wireframes before any slide is drawn.
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
-import {resolve,dirname,join,basename} from 'node:path';
+import {resolve,dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {validateBrandContract,checkBrandSources,neutralBrandContract} from './brand-contract.mjs';
 import {validateComposition,titleLines,relationNames,rhythmNames,codeFamily} from './compose.mjs';
@@ -149,7 +149,9 @@ function arrange(s,area) {
 const rich=value=>{const {text,code}=codeSpans(value);let out='',at=0;for(const [a,b] of code){out+=escape(text.slice(at,a))+`<code>${escape(text.slice(a,b))}</code>`;at=b;}return out+escape(text.slice(at));};
 export async function draftOutline(outline,contract,{fonts}={}) {
   const checked=await checkOutline(outline,contract,{fonts}),sl=contract.design.slides,t=sl.typography,W=sl.canvas.width,H=sl.canvas.height,scale=.6;
-  const body=t[checked.delivery==='live'?'body':'bodyReference'].size,flagged=id=>checked.findings.filter(f=>f.slide===id);
+  const bySlide=new Map(outline.slides.map(s=>[s.id,[]]));
+  for(const finding of checked.findings)bySlide.get(finding.slide).push(finding);
+  const body=t[checked.delivery==='live'?'body':'bodyReference'].size;
   const px=n=>`${round(n)}px`,place=o=>`left:${px(o.x)};top:${px(o.y)};width:${px(o.w)};height:${px(o.h)}`;
   const slide=(s,index)=>{
     let inner;
@@ -159,26 +161,73 @@ export async function draftOutline(outline,contract,{fonts}={}) {
         shapes.map(o=>`<div class="shape fit ${o.kind??'box'}${o.focal?' focal':''}${o.round?' round':''}${o.h<110&&!o.kind?' inline':''}" style="${place(o)}">${o.label?`<b style="font-size:${o.kind==='figure'?t.metric.size:t.label.size}px">${rich(o.label)}</b>`:''}${o.text?`<span style="font-size:${o.kind==='caveat'?t.caption.size:body}px">${rich(o.text)}</span>`:''}</div>`).join('')+
         (arrows.length?`<svg class="arrows" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><defs><marker id="tip${index}" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#555"/></marker></defs>${arrows.map(a=>`<line x1="${round(a.x1)}" y1="${round(a.y1)}" x2="${round(a.x2)}" y2="${round(a.y2)}" stroke="#555" stroke-width="2" marker-end="url(#tip${index})"/>`).join('')}</svg>`:'');
     } else inner=`<div class="plate"><small>${s.kind}</small><b style="font-size:${t.section?.size??40}px">${escape(s.title)}</b>${s.subtitle?`<span style="font-size:${body}px">${rich(s.subtitle)}</span>`:''}${s.detail?`<span style="font-size:${body}px">${rich(s.detail)}</span>`:''}</div>`;
-    const notes=flagged(s.id),count=checked.counts[s.id];
-    return `<figure id="${escape(s.id)}"><figcaption><b>${index+1}</b> ${escape(s.id)} · ${s.kind==='content'?`${s.relation}${s.rhythm?` · ${s.rhythm}`:''} · ${count} words`:s.kind}${notes.map(f=>` <mark>${escape(f.code)}</mark>`).join('')}</figcaption><svg class="frame" viewBox="0 0 ${W} ${H}" style="width:${px(W*scale)};height:auto;max-width:100%;aspect-ratio:${W}/${H}"><foreignObject width="${W}" height="${H}"><section style="width:${px(W)};height:${px(H)}">${inner}</section></foreignObject></svg>${s.kind==='content'?`<p class="understand">${rich(s.understand)}</p>`:''}${s.notes?`<p class="notes">Notes: ${rich(s.notes)}</p>`:''}${notes.map(f=>`<p class="finding">${rich(f.detail)}</p>`).join('')}</figure>`;
+    const notes=bySlide.get(s.id),count=checked.counts[s.id];
+    return `<figure id="${escape(s.id)}"><figcaption title="${escape(s.id)}"><b>Slide ${index+1}</b> ${s.kind==='content'?`${s.relation}${s.rhythm?` · ${s.rhythm}`:''} · ${count} words`:s.kind}${notes.map(f=>` <mark>${escape(f.code)}</mark>`).join('')}</figcaption><svg class="frame" viewBox="0 0 ${W} ${H}" style="width:${px(W*scale)};height:auto;max-width:100%;aspect-ratio:${W}/${H}"><foreignObject width="${W}" height="${H}"><section style="width:${px(W)};height:${px(H)}">${inner}</section></foreignObject></svg>${s.kind==='content'?`<p class="understand">${rich(s.understand)}</p>`:''}${s.notes?`<p class="notes">Notes: ${rich(s.notes)}</p>`:''}${notes.map(f=>`<p class="finding">${rich(f.detail)}</p>`).join('')}</figure>`;
   };
   const total=Object.values(checked.counts).reduce((a,b)=>a+b,0);
   const html=`<!doctype html>${marker}<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Draft: ${escape(outline.title)}</title><style>
-body{margin:24px;background:#f4f4f4;color:#222;font-family:${JSON.stringify(contract.design.fontFamily)},Arial,sans-serif}
-header{max-width:1180px;margin:0 auto 20px}h1{font-size:24px;margin:0 0 6px}header p{margin:2px 0;color:#555;font-size:14px}
-main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,${px(W*scale)}),${px(W*scale)}));gap:28px 24px;justify-content:center}
-figure{margin:0}figcaption{font-size:12px;color:#555;margin-bottom:6px}mark{background:#222;color:#fff;padding:1px 5px;border-radius:2px;margin-left:4px}
-.frame{display:block;background:#fff;border:1px solid #bbb;overflow:hidden}section{position:relative;transform-origin:top left;background:#fff}
+body{margin:0 auto;padding:28px 20px;max-width:${px(2*W*scale+24)};background:#f4f4f4;color:#222;font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+h1{font-size:clamp(24px,3vw,36px);line-height:1.15;letter-spacing:-.035em;margin:0 0 12px}
+header p{margin:4px 0;color:#555}
+nav:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px;margin:16px 0;padding:12px 0;background:#f4f4f4;border-bottom:1px solid #bbb;position:sticky;top:0;z-index:1}
+select{flex:1;min-width:min(240px,100%);max-width:100%;padding:8px 10px;font:inherit;background:#fff;border:1px solid #999;border-radius:5px}
+label{cursor:pointer;display:flex;align-items:center;gap:5px}
+input{width:18px;height:18px;accent-color:#222}
+:focus-visible{outline:2px solid #222;outline-offset:3px}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,${px(W*scale)}),${px(W*scale)}));gap:32px 24px;justify-content:center}
+figure{margin:0;scroll-margin-top:100px;break-inside:avoid}
+figcaption{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px;color:#555;margin-bottom:9px}
+figcaption b{color:#222;margin-right:5px;font-size:15px}
+mark{background:#222;color:#fff;padding:2px 6px;border-radius:3px}
+.frame{display:block;background:#fff;box-shadow:0 1px 5px #bbb;overflow:hidden}
+section{font-family:${JSON.stringify(contract.design.fontFamily)},Arial,sans-serif;line-height:normal;overflow-wrap:normal;position:relative;transform-origin:top left;background:#fff}
 .title{position:absolute;display:flex;align-items:center;color:#222}.shape{position:absolute;box-sizing:border-box;border:1.5px solid #999;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:14px;overflow:hidden;line-height:1.25}
 .shape.inline{flex-direction:row;align-items:center;justify-content:flex-start;gap:14px}.shape.inline b:not(:only-child){flex:none;max-width:45%}
 .shape.focal{border:5px solid #222}.shape.round{border-radius:50%;align-items:center;text-align:center;padding:24px 90px}.shape.group{border-style:dashed}.shape.plain,.shape.caveat{border:0;padding:4px}.shape.caveat{color:#555}.shape.figure{align-items:flex-start}
 .arrows{position:absolute;left:0;top:0;pointer-events:none}
 .plate{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:0 70px;border:14px solid #ddd;box-sizing:border-box}.plate small{text-transform:uppercase;letter-spacing:.12em;color:#777;font-size:16px}
-.notes{font-size:12px;color:#555;margin:6px 0 0;max-width:${px(W*scale)}}.understand{font-size:13px;margin:8px 0 0;max-width:${px(W*scale)}}.finding{font-size:12px;margin:4px 0 0;color:#222;max-width:${px(W*scale)}}.finding::before{content:"▲ "}
+.notes,.understand,.finding{font-size:14px;margin:10px 0 0}
+.notes{color:#555;white-space:pre-wrap}.understand{font-weight:600}
+.finding{background:#fff;border-left:3px solid #222;padding:8px 12px}
+@media(max-width:660px){body{padding:16px 12px}nav:not([hidden]){position:static}figure{scroll-margin-top:12px}}
+@media print{nav:not([hidden]){display:none}body{background:#fff}main{display:block}figure{margin-bottom:20px}}
+
 footer{max-width:1180px;margin:28px auto 0;color:#777;font-size:12px}
 code{font-family:${[...new Set([codeFamily(contract),...codeFallback])].map(f=>`'${f}'`).join(',')},monospace;font-size:inherit}
-</style><header><h1>${escape(outline.title)}</h1><p>${[outline.audience?`For ${escape(outline.audience)}`:'',`delivered ${checked.delivery==='live'?'live':'for reading'}`,`${outline.slides.length} slides`,outline.minutes?`${outline.minutes} minutes, about ${round(outline.minutes/Math.max(1,Object.keys(checked.counts).length)).toFixed(1)} a content slide`:'',`${total} body words`,`${checked.findings.length} finding${checked.findings.length===1?'':'s'}`].filter(Boolean).join(' · ')}</p><p>Draft: wording and structure only. The heavy outline marks the point of each slide. Nothing here is a design; every slide is redrawn in the build.</p>${outline.direction?`<p>For the build: ${escape(outline.direction.focal)} marks the point of a slide, on ${escape(outline.direction.neutral)} panels${Object.entries(outline.direction.meanings??{}).map(([role,meaning])=>`; ${escape(role)} means ${escape(meaning)}`).join('')}.</p>`:''}</header><main>${outline.slides.map(slide).join('')}</main><footer>Draft: wording and structure only · outline ${hash(JSON.stringify(outline)).slice(0,12)}</footer><script>
-for(const el of document.querySelectorAll('.fit')){let n=0;while(el.scrollHeight>el.clientHeight+1&&n++<40)for(const c of el.children)c.style.fontSize=Math.max(8,parseFloat(c.style.fontSize)*.94)+'px';if(n)el.title='Text shrunk to fit';}
+</style><header><h1>${escape(outline.title)}</h1><p>${[outline.audience?`For ${escape(outline.audience)}`:'',`delivered ${checked.delivery==='live'?'live':'for reading'}`,`${outline.slides.length} slides`,outline.minutes?`${outline.minutes} minutes, about ${round(outline.minutes/Math.max(1,Object.keys(checked.counts).length)).toFixed(1)} a content slide`:'',`${total} body words`,`${checked.findings.length} finding${checked.findings.length===1?'':'s'}`].filter(Boolean).join(' · ')}</p><p>Review the wording and order. A heavy outline marks the main point. Each slide gets its final design after approval.</p>${outline.direction?`<p>For the build: ${escape(outline.direction.focal)} marks the point of a slide, on ${escape(outline.direction.neutral)} panels${Object.entries(outline.direction.meanings??{}).map(([role,meaning])=>`; ${escape(role)} means ${escape(meaning)}`).join('')}.</p>`:''}</header>
+<nav aria-label="Review draft" hidden>
+  <select aria-label="Jump to slide"><option value="">Jump to slide…</option>${outline.slides.map((s,i)=>`<option value="${i}">${i+1}. ${escape(s.title)}</option>`).join('')}</select>
+  ${outline.slides.some(s=>s.notes)?'<label><input type="checkbox" data-notes checked>Speaker notes</label>':''}
+  ${checked.findings.length?'<label><input type="checkbox" data-filter>Findings only</label>':''}
+</nav>
+<main>${outline.slides.map(slide).join('')}</main><footer>Draft: wording and structure only · outline ${hash(JSON.stringify(outline)).slice(0,12)}</footer><script>
+// Measure all overflowing shapes before writing sizes to avoid forced layout per shape.
+let shapes=Array.from(document.querySelectorAll('.fit'));
+for(let n=0;n<40&&shapes.length;n++){
+  shapes=shapes.filter(el=>el.scrollHeight>el.clientHeight+1);
+  for(const el of shapes){
+    el.title='Text shrunk to fit';
+    for(const child of el.children)child.style.fontSize=Math.max(8,parseFloat(child.style.fontSize)*.94)+'px';
+  }
+}
+const nav=document.querySelector('nav'),jump=nav.querySelector('select'),figures=document.querySelectorAll('figure');
+nav.hidden=false;
+nav.querySelector('[data-notes]')?.addEventListener('change',event=>{
+  for(const note of document.querySelectorAll('.notes'))note.hidden=!event.target.checked;
+});
+nav.querySelector('[data-filter]')?.addEventListener('change',event=>{
+  figures.forEach((figure,i)=>{
+    figure.hidden=jump.options[i+1].hidden=event.target.checked&&!figure.querySelector('.finding');
+  });
+});
+jump.onchange=()=>{
+  if(jump.value==='')return;
+  const figure=figures[Number(jump.value)];
+  figure.tabIndex=-1;
+  figure.focus({preventScroll:true});
+  figure.scrollIntoView();
+  jump.value='';
+};
 </script></html>`;
   return {html,...checked,slides:outline.slides.length,words:total};
 }

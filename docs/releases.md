@@ -9,28 +9,23 @@ code. The release ZIP contains the exact tagged source and installer; its SHA-25
 file detects download corruption. Dependencies are resolved from the lockfile,
 not bundled account state. The ZIP includes no node_modules, cookies or task data.
 
-Runtime and guidance have separate identities. New tasks fetch current public
-instructions and enforce `guidance/manifest.json` compatibility. A task keeps
-its guidance snapshot and nothing of the runtime: starting, resuming or
-explicitly using cached guidance returns the runtime installed now, with its
-version and executable digest. The returned `runtime` is the installed pointer,
-`<shared>/current`, never a version folder, so the same path works after every
-update. A task records the version it started on for information only. When
-the installed version differs, `resume` and `cached` add `startedRuntimeVersion`
-and a one-line `notice`, and the work continues; a pin written before 0.19.0,
-which named a version folder and a hash of every runtime file, resumes the same
-way with no migration. A version label alone does not prove byte identity; the
-returned digest identifies the installed code and changes with every update, so
-do not compare it with one saved earlier.
+Every `start` and `resume` checks public `main` for compatible guidance. The helper
+reports a newer runtime version when the guidance manifest announces one.
+Only the trusted installer updates executable code. Offline bundles check the
+installed bundle instead.
 
-Resume keeps the task's saved instructions rather than fetching again: work in
-progress keeps stable instructions and needs no network, and older guidance on a
-newer runtime is what `pin` has always allowed. The pin records the minimum
-runtime its guidance declared. Only when that is newer than the installed
-runtime, as after reinstalling an older release, is the task refused, with the
-same "update with this skill's trusted installer" message a new task gets. A
-failed compatibility check names both versions. Adopting newer guidance for
-existing work is explicit: start a new task.
+Resume keeps the task ID. When guidance changes, the helper saves a new snapshot
+and switches to it atomically. Recheck any reviews affected by new instructions.
+If Git or the network is unavailable, resume reports `offline` and verifies the
+last saved snapshot before using it. An explicit `cached` skips the check.
+Malformed or incompatible instructions still fail validation. Older tasks
+remain readable, including records from before 0.19.0 that named a runtime folder.
+The former `pin` action and `--revision` option are retired.
+
+All actions return the installed `runtime` address (`<shared>/current`), version
+and executable digest. A change from the original runtime version adds
+`startedRuntimeVersion` and a one-line `notice`. The digest identifies the
+installed code even if two builds share a version number.
 
 Records the runtime writes into a project do not depend on which version is
 installed either. Builds, previews, critiques, reviews, design sessions and the
@@ -46,19 +41,18 @@ again, for example "preview the whole deck again".
 
 A runtime older than current guidance needs is not refused outright.
 `guidance/compatibility.json` lists, for each earlier minimum, the last `main`
-commit whose guidance needed only that minimum. A new task takes the newest
+commit whose guidance needed only that minimum. Each refresh takes the newest
 entry the installed runtime satisfies, uses that commit's guidance, and reports
 that older guidance is in use, naming the installed version and the version
 current guidance needs. The commit must be an ancestor of the fetched `main` and
 its own manifest must accept the runtime. With no entry that fits, or an index
-that is missing or invalid, the task is refused as before. A task pinned to a
-guidance revision is never moved to older guidance. Runtimes up to 0.12.0 predate this and
+that is missing or invalid, the task is refused as before. Runtimes up to 0.12.0 predate this and
 are still refused.
 
 Guidance is fetched into `.harness-slides/guidance/repository.git` inside the
 project, but that repository is not a cache: a project can arrive with one someone
 else made, and git honours its config, hooks, alternates, replacement refs and
-grafts. Each `start` and `pin` deletes it and fetches into a fresh one, with git's
+grafts. Each online start or resume deletes it and fetches into a fresh one, with git's
 system and global config ignored, so only the trusted URL decides what is read.
 
 Users see “Using Harness Slides v<runtimeVersion>”. `--version` is an offline human-readable

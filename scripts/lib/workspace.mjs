@@ -3,8 +3,8 @@ import { join, resolve, basename, extname } from 'node:path';
 import { constants } from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import { hash, digest, json, saveJson, regularInside, recordedPath, recordedLocation, mapLimit } from './common.mjs';
-import { validateScene, renderSceneHtml, sceneFindings, coverage } from './scene.mjs';
-import { compileGoogleScene, applyGoogleScene, snapshotDeck, googleSession } from './google-slides.mjs';
+import { validateScene, renderSceneHtml, coverage } from './scene.mjs';
+import { compileGoogleScene, applyGoogleScene, googleSession } from './google-slides.mjs';
 import {requireSceneDesign,designStatus} from './design-session.mjs';
 import {auditSceneQuality,assessCritique,validateDesignReport} from './slide-quality.mjs';
 import {verifyReview} from './slide-review.mjs';
@@ -24,13 +24,11 @@ export async function loadWorkspace(root) {
 }
 export async function history(root) {
   const dir=join(root,'versions'),names=(await readdir(dir)).filter(s=>/^v\d{6}$/.test(s)).sort();
-  const versions=[];
-  for(const id of names) {
+  return mapLimit(names,8,async (id,index)=>{
     const v=await json(await regularInside(root,`versions/${id}/version.json`));
-    if(v.id!==id||v.number!==versions.length+1)throw new Error('Version sequence is invalid');
-    versions.push(v);
-  }
-  return versions;
+    if(v.id!==id||v.number!==index+1)throw new Error('Version sequence is invalid');
+    return v;
+  });
 }
 async function lock(root,action) {
   const file=join(root,'.workspace-lock');
@@ -100,11 +98,14 @@ export async function saveScene({root,scene,expectedDigest,note='Scene edit'}) {
 export async function restoreVersion({root,id,expectedDigest}) {
   if(!/^v\d{6}$/.test(id??''))throw new Error('Choose a version ID');
   const scene=await json(await regularInside(resolve(root),`versions/${id}/scene.json`));
+  const record=await json(await regularInside(resolve(root),`versions/${id}/version.json`));
+  if(record.id!==id||record.sceneDigest!==digest(scene))throw new Error('Saved version changed outside the workspace. Restore an intact version.');
   return saveScene({root,scene,expectedDigest,note:`Restored ${id} as a new version`});
 }
-export async function buildWorkspace({root}) {
+export async function buildWorkspace({root,expectedDigest}) {
   root=resolve(root);return lock(root,async()=>{
     const w=await loadWorkspace(root),dir=join(root,'versions',w.current.id,'build');
+    if(expectedDigest!==undefined&&w.current.sceneDigest!==expectedDigest)throw new Error('The draft has changed. Reload before building.');
     if(w.designProject)await requireSceneDesign(w.scene,w.designProject,w.manifest.designRevision);
     const sourceCoverage=coverage(w.scene,w.manifest.requiredSources);
     if(!sourceCoverage.complete)throw new Error(`Missing required evidence: ${sourceCoverage.missing.join(', ')}`);
@@ -129,7 +130,10 @@ export async function buildWorkspace({root}) {
   });
 }
 export async function verifiedBuild(root) {
-  const w=await loadWorkspace(root);if(w.designProject)await requireSceneDesign(w.scene,w.designProject,w.manifest.designRevision);const dir=join(w.root,'versions',w.current.id,'build'),record=await json(await regularInside(w.root,`versions/${w.current.id}/build/build.json`));
+  return verifyLoadedBuild(await loadWorkspace(root));
+}
+async function verifyLoadedBuild(w) {
+  if(w.designProject)await requireSceneDesign(w.scene,w.designProject,w.manifest.designRevision);const dir=join(w.root,'versions',w.current.id,'build'),record=await json(await regularInside(w.root,`versions/${w.current.id}/build/build.json`));
   if(w.manifest.brandContract){const contract=await json(await regularInside(w.root,w.manifest.brandContract));if(contract.revision!==w.manifest.brandRevision)throw new Error('Pinned brand contract changed');const {checkBrandSources}=await import('./brand-contract.mjs');await checkBrandSources(contract);}
   if(record.sceneDigest!==w.current.sceneDigest||record.version!==w.current.id)throw new Error('Build does not match current scene');
   for(const [name,sha] of Object.entries(record.artifacts))if(!/^[\w.-]+$/.test(name)||hash(await readFile(await regularInside(dir,name)))!==sha)throw new Error('Built artifact changed; build a new version and review it');
@@ -142,7 +146,7 @@ export async function workspaceQuality(root,slideId){
   let report,path=null,unbuilt=false;const w=await loadWorkspace(root);
   try{await regularInside(w.root,`versions/${w.current.id}/build/build.json`);}catch(error){if(error.code!=='ENOENT')throw error;unbuilt=true;}
   if(unbuilt)report=await auditSceneQuality(w.scene,await qualityInputs(w));
-  else {const {dir}=await verifiedBuild(root);path=join(dir,'quality-report.json');report=await json(await regularInside(dir,'quality-report.json'));}
+  else {const {dir}=await verifyLoadedBuild(w);path=join(dir,'quality-report.json');report=await json(await regularInside(dir,'quality-report.json'));}
   if(slideId&&!report.prompts.some(s=>s.slide===slideId))throw new Error('Unknown slide');
   return {report:path,sceneDigest:report.sceneDigest,qualityRevision:report.revision,...(report.artifactDigest?{artifactDigest:report.artifactDigest}:{}),findings:report.findings.filter(f=>!slideId||f.slide===slideId),...(slideId?{measurements:report.measurements.filter(m=>m.slide===slideId),critique:report.prompts.find(s=>s.slide===slideId)}:{slides:report.prompts.map(s=>({id:s.slide,criteria:s.criteria.map(c=>c.id)}))})};
 }
@@ -159,12 +163,22 @@ export async function applyWorkspace({root,dryRun=false},deps={}) {
   return applyGoogleScene(w.scene,deck,await googleSession(deps));
 }
 export async function workspaceStatus(root) {
-  const w=await loadWorkspace(root),result={root:w.root,format:w.manifest.format,version:w.current.id,sceneDigest:w.current.sceneDigest,versions:w.versions.length,coverage:coverage(w.scene,w.manifest.requiredSources),ready:false,status:'draft'};
-  let checked;
-  try{checked=await verifiedBuild(root);}catch(error){result.next=error.message;return result;}
+  return loadedWorkspaceStatus(await loadWorkspace(root));
+}
+export async function loadedWorkspaceStatus(w) {
+  const result={root:w.root,format:w.manifest.format,version:w.current.id,sceneDigest:w.current.sceneDigest,versions:w.versions.length,coverage:coverage(w.scene,w.manifest.requiredSources),ready:false,status:'draft'};
+  let checked,creativeReview;
+  try{checked=await verifyLoadedBuild(w);}catch(error){
+    const build=join(w.root,'versions',w.current.id,'build','build.json');
+    result.next=error.code==='ENOENT'&&error.path===build?'Build this version to start native review.':error.message;
+    return result;
+  }
+  result.build=checked.dir;
   const reviewPath=`versions/${w.current.id}/build/review/review.json`;
   try {
-    const review=w.manifest.designProject?await verifyReview(join(checked.dir,'review')):await json(await regularInside(w.root,reviewPath));
+    const recordPath=await regularInside(w.root,reviewPath);
+    const review=w.manifest.designProject?await verifyReview(join(checked.dir,'review')):await json(recordPath);
+    if(w.manifest.designProject)creativeReview=review;
     if(review.source.type==='pptx'&&review.source.sha256!==checked.record.artifacts['deck.pptx'])throw new Error('Review covers a different deck');
     if(review.source.type==='google-slides'){
       result.status='native review recorded; live revision must be checked before delivery';
@@ -173,13 +187,25 @@ export async function workspaceStatus(root) {
       result.nativeReviewRecorded=review.visualReviewComplete;
     } else result.ready=Boolean(review.visualReviewComplete)&&!review.pending.length;
     result.pending=review.pending;
-    await mapLimit(review.slides,8,async slide=>{if(hash(await readFile(await regularInside(join(checked.dir,'review'),slide.image)))!==slide.imageSha256)throw new Error('Review image changed');});
+    if(!creativeReview)await mapLimit(review.slides,8,async slide=>{if(hash(await readFile(await regularInside(join(checked.dir,'review'),slide.image)))!==slide.imageSha256)throw new Error('Review image changed');});
     if(result.ready)result.status='local deck reviewed; verify target editor fidelity';
-  }catch(error){result.ready=false;result.next=`Visual review required: ${error.message}`;}
+  }catch(error){
+    result.ready=false;
+    result.next=error.code==='ENOENT'&&error.path===join(w.root,reviewPath)?'Render and review this version before sharing.':`Visual review required: ${error.message}`;
+  }
   if(!w.manifest.designProject&&(w.manifest.designReport||checked.record.artifacts['quality-report.json']))try{
     const quality=await json(await regularInside(checked.dir,'quality-report.json')),saved=await json(await regularInside(checked.dir,'critique.json')),receipt=assessCritique(quality,saved.assessment);
     result.critiqueComplete=receipt.complete;result.critiqueUnresolved=receipt.unresolved;if(!receipt.complete){result.ready=false;result.status='content critique unresolved';}
   }catch(error){result.critiqueComplete=false;if(w.manifest.qualityPolicy===2||w.manifest.designReport||error.code!=='ENOENT'){result.ready=false;result.status='structured content critique required';result.critiqueNext=error.message;}}
-  if(w.manifest.designProject)try{const acceptance=await designStatus(w.designProject);result.userReview=acceptance.status;result.userAccepted=acceptance.renderedAcceptance&&acceptance.renderedRevision===(await json(await regularInside(w.root,reviewPath))).revision&&acceptance.renderedReview===join(checked.dir,'review');const review=w.manifest.designProject?await verifyReview(join(checked.dir,'review')):await json(await regularInside(w.root,reviewPath));result.creativeReviewComplete=review.creativeReviewComplete;result.critiqueComplete=review.creativeReviewComplete;if(!result.userAccepted||!review.creativeReviewComplete){result.ready=false;result.status=!review.creativeReviewComplete?'creative review required':'awaiting rendered user review';}}catch(error){result.ready=false;result.userReviewNext=error.message;}
+  if(w.manifest.designProject&&creativeReview)try{
+    const acceptance=await designStatus(w.designProject);
+    result.userReview=acceptance.status;
+    result.userAccepted=Boolean(acceptance.renderedAcceptance&&acceptance.renderedRevision===creativeReview.revision&&acceptance.renderedReview===join(checked.dir,'review'));
+    result.creativeReviewComplete=result.critiqueComplete=creativeReview.creativeReviewComplete;
+    if(!result.userAccepted||!result.critiqueComplete){
+      result.ready=false;
+      result.status=result.critiqueComplete?'awaiting rendered user review':'creative review required';
+    }
+  }catch(error){result.ready=false;result.userReviewNext=error.message;}
   return result;
 }

@@ -110,7 +110,7 @@ or reused. A runtime without `capabilities` (0.13.1 and earlier) has none of the
 | `review-input-refusals` | `input-invalid`, with the next step, for a `review` operation on a folder that holds no review and for a call that mixes preparing with another operation |
 | `review-packets` | `review --output REVIEW --packets` ([every packet in one call](#every-packet-in-one-call)) |
 | `review-sources-from-slide` | A `review --assessment` check without `sources` taking its slide's ([sources from the slide](#sources-from-the-slide)) |
-| `stable-runtime` | [One runtime address](#one-runtime-address-in-0190): `runtime` from `start`, `resume`, `cached`, `pin`, `version`, `doctor` and the installer is the installed pointer, and a saved task resumes on whatever is installed |
+| `stable-runtime` | [One runtime address](#one-runtime-address-in-0190): `runtime` from `start`, `resume`, `cached`, `version`, `doctor` and the installer is the installed pointer, and a saved task resumes on whatever is installed |
 | `verified-draft-inspection-reuse` | Opt-in context-bound draft inspection evidence, changed/neighbor scope and explicit final consistency. |
 
 ## Proposal schema 2
@@ -1079,9 +1079,9 @@ An update therefore left saved work on old code, or unable to continue.
 
 | Addition | What it does |
 | --- | --- |
-| One address | `runtime` is `<shared>/current`, the pointer the installer moves, in the results of `sync-guidance.mjs start`, `resume`, `cached` and `pin`, of `harness-slides.mjs version` and `doctor`, and of the installer. Run from a source checkout, it is the checkout. A path under `versions/` is never returned |
+| One address | `runtime` is `<shared>/current`, the pointer the installer moves, in the results of `sync-guidance.mjs start`, `resume` and `cached`, of `harness-slides.mjs version` and `doctor`, and of the installer. Run from a source checkout, it is the checkout. A path under `versions/` is never returned |
 | No runtime pin | `pin.json` keeps the guidance revision and file hashes, `runtimeVersion` (the version the work started on, for information) and `minimumRuntime` (what its guidance declared). It has no `runtime` and no `runtimeFiles`; those fields in a pin from an earlier version are ignored |
-| Resume | Returns the installed runtime and its version and digest, with the task's saved guidance and no fetch. When the installed version differs from the one the work started on it adds `startedRuntimeVersion` and a one-line `notice`. It refuses only a changed guidance snapshot, or saved guidance whose `minimumRuntime` is newer than the installed runtime |
+| Resume | Checks main or the installed offline bundle for compatible guidance. Keeps the task ID and returns the installed runtime, version and digest. Changed guidance and runtime versions produce a notice. If Git is unavailable, resume verifies the last saved snapshot and reports offline use. Only `cached` explicitly skips the check. |
 | Installer | After the pointer moves, every other folder directly inside the installation's `versions/` is removed. The result gives `runtime` (the pointer), `versionId` (the folder behind it), `removedVersions`, and where they apply `keptVersions`, `repointed` and `skipped` |
 | Unbranded contracts | The neutral contract names its defaults through the pointer and is not checked against the installed file: it carries the whole design under its revision. A brand's sources are checked as before |
 

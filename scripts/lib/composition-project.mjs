@@ -32,7 +32,10 @@ export async function loadCompositionProject(root){
   return {root,compiled,manifest,current:{...current,sceneDigest:binding},versions:manifest.versions,scene:await json(join(compiled,'scene.json')),composition:await json(join(compiled,'composition.json'))};
 }
 export async function compositionStatus(root){
-  const w=await loadCompositionProject(root),result={root:w.root,kind:'composition',version:w.current.id,sceneDigest:w.current.sceneDigest,versions:w.versions.length,ready:false,status:'draft',next:'Build, preview and inspect this version'};
+  return loadedCompositionStatus(await loadCompositionProject(root));
+}
+export async function loadedCompositionStatus(w){
+  const {root}=w,result={root:w.root,kind:'composition',version:w.current.id,sceneDigest:w.current.sceneDigest,versions:w.versions.length,ready:false,status:'draft',next:'Build, preview and inspect this version'};
   let critiqueComplete=false;
   if(w.current.build)try{const file=resolve(root,w.current.build.path);result.build=w.current.build.path;result.status=hash(await readFile(file))===w.current.build.sha256?'built; native review required':'built artifact changed';}catch(error){result.status='built artifact unavailable';result.next=error.message;}
   if(w.current.preview)try{
@@ -92,6 +95,7 @@ async function revise(w,composition,base,expectedDigest,note){
 export async function editCompositionProject({root,id,fields,expectedDigest}){
   return locked(root,async()=>{const w=await loadCompositionProject(root),source=sourceNode(w.composition,id);
     if(!source||typeof fields?.text!=='string'||Object.keys(fields).some(k=>k!=='text'))throw new Error('Composition studio edits text; use the composition source for layout changes');
+    if(w.current.sceneDigest===expectedDigest&&source.node[source.key]===fields.text)return {unchanged:true,...w.current};
     source.node[source.key]=fields.text;return revise(w,w.composition,w.compiled,expectedDigest,`Edited ${id}`);
   });
 }
@@ -101,8 +105,10 @@ export async function restoreCompositionProject({root,id,expectedDigest}){
     return revise(w,await json(join(base,'composition.json')),base,expectedDigest,`Restored ${id}`);
   });
 }
-export async function buildCompositionProject(root){
-  const w=await loadCompositionProject(root),build=join(w.compiled,'build');await mkdir(build,{recursive:true});const output=join(build,'deck.pptx');
+export async function buildCompositionProject(root,expectedDigest){
+  const w=await loadCompositionProject(root);
+  if(expectedDigest!==undefined&&w.current.sceneDigest!==expectedDigest)throw new Error('The draft has changed. Reload before building.');
+  const build=join(w.compiled,'build');await mkdir(build,{recursive:true});const output=join(build,'deck.pptx');
   if(w.current.designProject){const report=await json(join(w.compiled,'compose-report.json'));await (await import('./design-session.mjs')).requireSceneDesign(w.scene,recordedLocation(root,w.current.designProject),report.designRevision);}
   let old;try{old=await readFile(output);}catch(e){if(e.code!=='ENOENT')throw e;}
   if(old){if(!w.current.build||hash(old)!==w.current.build.sha256)throw new Error('Existing build changed; save a new version');return {build:output,status:'unchanged build'};}

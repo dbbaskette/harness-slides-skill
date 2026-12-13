@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Refresh instructions only. All executable operations use the installed runtime.
-// A task keeps its guidance snapshot, never a runtime: start and resume both return the runtime installed now.
+// Start and resume check for current guidance. The task ID survives guidance and runtime updates.
 import { readFile, writeFile, mkdir, rename, rm, lstat, readdir, realpath, open } from 'node:fs/promises';
-import { resolve, join, dirname, relative, sep } from 'node:path';
+import { resolve, join, dirname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { stableRuntime } from './lib/runtime-address.mjs';
 import { exec, hash as sha } from './lib/common.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -48,13 +48,13 @@ async function cacheFor(project, config, create = false) {
   }
   return cache;
 }
-// Belt and braces: the repository is created fresh by start, so its own config is already this helper's.
-const pinned = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'protocol.allow=never', 'protocol.https.allow=always', 'protocol.file.allow=always'].flatMap(setting => ['-c', setting]);
+// Belt and braces: the repository is created fresh for each check, so its own config is already this helper's.
+const gitOptions = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'protocol.allow=never', 'protocol.https.allow=always', 'protocol.file.allow=always'].flatMap(setting => ['-c', setting]);
 async function git(repository, ...args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
   try {
-    return (await exec('git', ['--git-dir=' + repository, '--no-replace-objects', ...pinned, ...args], { env, timeout: 45000, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' })).stdout;
+    return (await exec('git', ['--git-dir=' + repository, '--no-replace-objects', ...gitOptions, ...args], { env, timeout: 45000, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' })).stdout;
   } catch { throw new Error('Guidance fetch failed. Check Git and network access; existing work can resume its saved task.'); }
 }
 function version(value) {
@@ -91,16 +91,16 @@ async function tree(repository, commit) {
     return { mode, type, id, size: Number(size), name };
   });
 }
-async function required(repository, listing, config) {
+async function compatibility(repository, listing, config) {
   const metadata = listing.find(item => item.name === 'guidance/manifest.json') ?? listing.find(item => item.name === 'package.json');
   if (!metadata || metadata.mode !== '100644' || metadata.type !== 'blob') throw new Error('Guidance compatibility metadata is missing.');
   const manifest = JSON.parse(await blob(repository, metadata.id, metadata.size));
   if (metadata.name === 'guidance/manifest.json') {
     if (manifest.schema !== 1 || manifest.skill !== config.skill || manifest.entry !== 'SKILL.md') throw new Error('Unsupported guidance contract.');
-    return manifest.minimumRuntime;
+    return { minimum: manifest.minimumRuntime, latest: manifest.version };
   }
   if (manifest.name !== config.packageName) throw new Error('Unrecognized guidance package.');
-  return manifest.version;
+  return { minimum: manifest.version, latest: manifest.version };
 }
 // The index is data from the fetched commit, trusted for nothing but naming a commit. That commit is used only once
 // it is shown to be an ancestor of the fetched one, so on the trusted main, and to suit this runtime. Otherwise refuse.
@@ -123,7 +123,7 @@ async function lastCompatible(repository, source, commit, listing, config, needs
   try {
     await git(repository, 'merge-base', '--is-ancestor', best[1], commit);
     const older = await tree(repository, best[1]);
-    const minimum = await required(repository, older, config);
+    const { minimum } = await compatibility(repository, older, config);
     if (newer(minimum, config.version)) throw invalid;
     return { commit: best[1], listing: older, minimum };
   } catch { throw invalid; }
@@ -157,7 +157,7 @@ async function localGuidance(dir, config) {
   return { commit: record.revision, listing, needs: manifest.minimumRuntime };
 }
 // An offline installation (the macOS bundle) carries its guidance inside the runtime, in bundled-guidance/ with its
-// guidance-source.json. A start that names no folder, source or revision then uses it, so callers that only pass a
+// guidance-source.json. A start that names no folder or source then uses it, so callers that only pass a
 // project (Harness Brand's guidance command) work offline too. A repository runtime has no such folder; a folder whose
 // record is not a schema 1 record for this skill is not taken as one, and start fetches as usual.
 async function shippedGuidance(runtime, config) {
@@ -167,92 +167,191 @@ async function shippedGuidance(runtime, config) {
     return record?.schema === 1 && record.skill === config.skill ? dir : undefined;
   } catch { return undefined; }
 }
-export async function start({ project, runtime = root, source, revision, fromDir } = {}) {
-  const config = await settings(runtime), cache = await cacheFor(project, config, true);
-  if (fromDir !== undefined && (revision !== undefined || source !== undefined)) throw new Error('Bundled guidance takes no revision or source.');
-  if (fromDir === undefined && source === undefined && revision === undefined) fromDir = await shippedGuidance(config.runtime, config);
-  const lock = await open(join(cache, '.sync-lock'), 'wx', 0o600).catch(error => { if (error.code === 'EEXIST') throw new Error('Another guidance refresh is running; retry after it finishes.'); throw error; });
-  let stage;
-  try {
-    let commit, listing, needs, behind, minimum;
-    if (fromDir !== undefined) {
-      ({ commit, listing, needs } = await localGuidance(fromDir, config));
-      behind = false; minimum = needs;
-      if (newer(needs, config.version)) throw refusal(needs, config.version, ' The bundled guidance and runtime do not match; reinstall the bundle.', 'Bundled guidance');
-    } else {
-    // The project may have arrived with this repository, and git trusts far more of one than its config: hooks,
-    // alternates, replacement refs, grafts, commit-graphs, commondir. So it is never reused; each start rebuilds it.
-    const repository = join(cache, 'repository.git');
-    try { const stat = await lstat(repository); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe guidance repository.'); await rm(repository, { recursive: true }); }
-    catch (error) { if (error.code !== 'ENOENT') throw error; }
-    await mkdir(repository, { mode: 0o700 }); await git(repository, 'init', '--quiet', '--bare', '--template=', '--initial-branch=main');
-    if (revision !== undefined && !revisionPattern.test(revision)) throw new Error('Invalid saved guidance revision.');
-    // source is a library-only seam for local disposable test repositories.
-    const trustedSource = source ?? config.repository;
-    const shallow = (await git(repository, 'rev-parse', '--is-shallow-repository')).toString().trim() === 'true';
-    await git(repository, 'fetch', '--quiet', '--no-tags', ...(revision ? (shallow ? ['--unshallow'] : []) : ['--depth=1']), trustedSource, 'refs/heads/main');
-    commit = (await git(repository, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')).toString().trim();
-    if (revision) { await git(repository, 'merge-base', '--is-ancestor', revision, commit); commit = revision; }
-    if (!revisionPattern.test(commit)) throw new Error('Invalid guidance revision.');
-    listing = await tree(repository, commit);
-    needs = await required(repository, listing, config); behind = newer(needs, config.version);
-    if (behind && revision) throw refusal(needs, config.version);
-    minimum = needs;
-    if (behind) ({ commit, listing, minimum } = await lastCompatible(repository, trustedSource, commit, listing, config, needs));
-    for (const item of listing) item.read = () => blob(repository, item.id, item.size);
-    }
-    const selected = listing.filter(item => allowed(item.name));
-    if (!selected.some(item => item.name === 'SKILL.md') || selected.length > 500 || selected.reduce((n, item) => n + item.size, 0) > 8 * 1024 * 1024) throw new Error('Guidance inventory is missing or too large.');
-    const task = randomUUID().replaceAll('-', '');
-    await directory(join(cache, 'tasks'));
-    stage = join(cache, 'tasks', '.' + task); await mkdir(stage, { mode: 0o700 });
-    const hashes = {};
-    for (const item of selected) {
-      if (!validPath(item.name) || item.mode !== '100644' || item.type !== 'blob') throw new Error('Guidance must contain regular non-executable files only.');
-      const bytes = await item.read(), path = join(stage, item.name);
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 }); await writeFile(path, bytes, { flag: 'wx', mode: 0o400 });
-      hashes[item.name] = sha(bytes);
-    }
-    // The pin binds the instructions. runtimeVersion only records what the work started on; minimumRuntime is what these
-    // instructions need, checked again on resume in case an older runtime is installed by then.
-    const pin = { schema: 1, skill: config.skill, repository: config.repository, revision: commit, task, createdAt: new Date().toISOString(), runtimeVersion: config.version, minimumRuntime: minimum, files: hashes, ...(fromDir !== undefined ? { origin: 'bundled' } : {}) };
-    await writeFile(join(stage, 'pin.json'), JSON.stringify(pin, null, 2) + '\n', { flag: 'wx', mode: 0o400 });
-    const snapshot = join(cache, 'tasks', task); await rename(stage, snapshot); stage = null;
-    const result = { freshness: fromDir !== undefined ? 'bundled' : behind ? 'last-compatible' : 'current-at-start', revision: commit, task, guidance: join(snapshot, 'SKILL.md'), runtime: config.address, runtimeVersion: config.version, runtimeDigest: sha(JSON.stringify(await runtimeHashes(config.runtime))) };
-    return behind ? { ...result, currentMinimumRuntime: needs, notice: `Using older guidance: the installed runtime is ${config.version} and current guidance needs ${needs} or newer. Update with this skill’s trusted installer to use current guidance.` } : result;
-  } finally { if (stage) await rm(stage, { recursive: true, force: true }); await lock.close(); await rm(join(cache, '.sync-lock')); }
+const id = () => randomUUID().replaceAll('-', '');
+async function checkDirectory(path) {
+  const stat = await lstat(path);
+  if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe saved guidance directory.');
 }
-export async function resume({ project, task, runtime = root, cached = false } = {}) {
-  const config = await settings(runtime);
-  if (!taskPattern.test(task)) throw new Error('Invalid saved task ID.');
-  const cache = await cacheFor(project, config), tasks = join(cache, 'tasks'), snapshot = join(tasks, task);
-  for (const path of [tasks, snapshot]) { const stat = await lstat(path); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe saved guidance directory.'); }
+async function savedGuidance(tasks, task, config) {
+  const folder = join(tasks, task);
+  await checkDirectory(tasks);
+  await checkDirectory(folder);
+  // Old tasks have their first snapshot directly in the task folder. Later snapshots
+  // become visible only when a complete replacement is ready.
+  let snapshot = folder;
+  const pointer = await file(join(folder, 'latest')).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (pointer) {
+    const name = pointer.toString();
+    if (!taskPattern.test(name)) throw new Error('Invalid saved guidance pointer.');
+    snapshot = join(folder, name);
+    await checkDirectory(snapshot);
+  }
   const pin = JSON.parse(await file(join(snapshot, 'pin.json')));
   if (pin.schema !== 1 || pin.task !== task || pin.skill !== config.skill || pin.repository !== config.repository || !revisionPattern.test(pin.revision) || !pin.files?.['SKILL.md']) throw new Error('Invalid saved guidance pin.');
+  if (pin.minimumRuntime !== undefined && (typeof pin.minimumRuntime !== 'string' || !/^\d+\.\d+\.\d+$/.test(pin.minimumRuntime))) throw new Error('Invalid saved guidance pin.');
+  const objects = new Map();
   for (const [name, digest] of Object.entries(pin.files)) {
     if (!validPath(name) || !allowed(name)) throw new Error('Invalid saved guidance path.');
     let parent = dirname(join(snapshot, name));
-    while (parent !== snapshot) { const stat = await lstat(parent); if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe saved guidance path.'); parent = dirname(parent); }
-    if (sha(await file(join(snapshot, name))) !== digest) throw new Error('Saved guidance changed; reopen an intact task or start new work.');
+    while (parent !== snapshot) { await checkDirectory(parent); parent = dirname(parent); }
+    const bytes = await file(join(snapshot, name));
+    if (sha(bytes) !== digest) throw new Error('Saved guidance changed; reopen an intact task or start new work.');
+    // Compare local bytes directly with the trusted tree before reusing a snapshot.
+    objects.set(name, createHash(pin.revision.length === 40 ? 'sha1' : 'sha256').update('blob ' + bytes.length + '\0').update(bytes).digest('hex'));
   }
-  // Earlier versions also pinned the runtime folder and a hash of every file in it. Those fields are ignored: the work
-  // continues on whatever is installed now. Only instructions that need more than the installed runtime are refused.
-  if (pin.minimumRuntime !== undefined) {
-    if (typeof pin.minimumRuntime !== 'string' || !/^\d+\.\d+\.\d+$/.test(pin.minimumRuntime)) throw new Error('Invalid saved guidance pin.');
-    if (newer(pin.minimumRuntime, config.version)) throw refusal(pin.minimumRuntime, config.version, '', 'Saved guidance');
+  return { pin, snapshot, objects };
+}
+async function writeSnapshot(tasks, task, saved, selected, record) {
+  const parent = saved ? join(tasks, task) : tasks;
+  const name = saved ? id() : task;
+  const stage = join(parent, '.' + name), snapshot = join(parent, name);
+  await mkdir(stage, { mode: 0o700 });
+  try {
+    const files = {};
+    for (const item of selected) {
+      const bytes = await item.read(), path = join(stage, item.name);
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      await writeFile(path, bytes, { flag: 'wx', mode: 0o400 });
+      files[item.name] = sha(bytes);
+    }
+    await writeFile(join(stage, 'pin.json'), JSON.stringify({ ...record, files }, null, 2) + '\n', { flag: 'wx', mode: 0o400 });
+    await rename(stage, snapshot);
+    if (saved) {
+      await writeFile(stage, name, { flag: 'wx', mode: 0o600 });
+      await rename(stage, join(parent, 'latest'));
+    }
+    return snapshot;
+  } finally {
+    await rm(stage, { recursive: true, force: true });
   }
-  const result = { freshness: cached ? 'cached-by-choice' : 'pinned', revision: pin.revision, task, guidance: join(snapshot, 'SKILL.md'), runtime: config.address, runtimeVersion: config.version, runtimeDigest: sha(JSON.stringify(await runtimeHashes(config.runtime))) };
-  const started = typeof pin.runtimeVersion === 'string' && /^\d+\.\d+\.\d+$/.test(pin.runtimeVersion) ? pin.runtimeVersion : null;
-  return started && started !== config.version ? { ...result, startedRuntimeVersion: started, notice: `This work started on runtime ${started} and continues on the installed ${config.version}, with its saved instructions.` } : result;
+}
+
+async function onlineGuidance(cache, config, source, saved) {
+  // Never reuse a project's Git config, hooks, alternates, replacement refs or grafts.
+  const repository = join(cache, 'repository.git');
+  try {
+    const stat = await lstat(repository);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Unsafe guidance repository.');
+    await rm(repository, { recursive: true });
+  } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  await mkdir(repository, { mode: 0o700 });
+  try {
+    await git(repository, 'init', '--quiet', '--bare', '--template=', '--initial-branch=main');
+    await git(repository, 'fetch', '--quiet', '--no-tags', '--depth=1', source, 'refs/heads/main');
+  } catch (error) {
+    if (saved) return null;
+    throw error;
+  }
+  // Invalid or incompatible remote instructions must never be treated as an outage.
+  let commit = (await git(repository, 'rev-parse', '--verify', 'FETCH_HEAD^{commit}')).toString().trim();
+  if (!revisionPattern.test(commit)) throw new Error('Invalid guidance revision.');
+  let listing = await tree(repository, commit);
+  const { minimum: needs, latest } = await compatibility(repository, listing, config);
+  let minimum = needs;
+  const behind = newer(needs, config.version);
+  if (behind) ({ commit, listing, minimum } = await lastCompatible(repository, source, commit, listing, config, needs));
+  for (const item of listing) item.read = () => blob(repository, item.id, item.size);
+  return { commit, listing, minimum, needs, behind, latest };
+}
+
+async function sync({ project, runtime = root, source, fromDir, task, cached = false }) {
+  const config = await settings(runtime), cache = await cacheFor(project, config, !task);
+  const tasks = join(cache, 'tasks');
+  const lock = cached ? null : await open(join(cache, '.sync-lock'), 'wx', 0o600).catch(error => {
+    if (error.code === 'EEXIST') throw new Error('Another guidance refresh is running; retry after it finishes.');
+    throw error;
+  });
+  try {
+    const saved = task && await savedGuidance(tasks, task, config);
+    const started = saved?.pin.runtimeVersion;
+    const runtimeVersion = typeof started === 'string' && /^\d+\.\d+\.\d+$/.test(started) ? started : config.version;
+    const result = { task: task ?? id(), runtime: config.address, runtimeVersion: config.version,
+      runtimeDigest: sha(JSON.stringify(await runtimeHashes(config.runtime))) };
+    const notices = [];
+    if (runtimeVersion !== config.version) {
+      result.startedRuntimeVersion = runtimeVersion;
+      notices.push(`This work started on runtime ${runtimeVersion} and continues on the installed ${config.version}.`);
+    }
+    let next;
+    if (!cached) {
+      if (fromDir === undefined && source === undefined) fromDir = await shippedGuidance(config.runtime, config);
+      if (fromDir !== undefined) {
+        next = await localGuidance(fromDir, config);
+        next.minimum = next.needs;
+        if (newer(next.needs, config.version)) throw refusal(next.needs, config.version, ' The bundled guidance and runtime do not match; reinstall the bundle.', 'Bundled guidance');
+      } else if (saved?.pin.origin !== 'bundled' || source !== undefined) {
+        // Only library tests inject a source. Never trust a repository named by the project.
+        next = await onlineGuidance(cache, config, source ?? config.repository, saved);
+      }
+    }
+    let snapshot = saved?.snapshot;
+    if (!next) {
+      const { minimumRuntime, revision } = saved.pin;
+      if (minimumRuntime && newer(minimumRuntime, config.version)) throw refusal(minimumRuntime, config.version, '', 'Saved guidance');
+      result.revision = revision;
+      result.freshness = cached ? 'cached-by-choice' : 'offline';
+      if (!cached) notices.push('Could not check for newer guidance. Using the last verified snapshot.');
+    } else {
+      const { commit, listing, minimum, needs, behind, latest } = next;
+      const selected = listing.filter(item => allowed(item.name));
+      if (!selected.some(item => item.name === 'SKILL.md') || selected.length > 500 || selected.reduce((n, item) => n + item.size, 0) > 8 * 1024 * 1024) throw new Error('Guidance inventory is missing or too large.');
+      for (const item of selected) {
+        if (!validPath(item.name) || item.mode !== '100644' || item.type !== 'blob') throw new Error('Guidance must contain regular non-executable files only.');
+      }
+      const bundled = fromDir !== undefined;
+      result.revision = commit;
+      result.freshness = bundled ? 'bundled' : behind ? 'last-compatible' : saved ? 'current-at-resume' : 'current-at-start';
+      if (behind) {
+        result.currentMinimumRuntime = needs;
+        notices.push(`Using older guidance: the installed runtime is ${config.version} and current guidance needs ${needs} or newer. Update with this skill’s trusted installer to use current guidance.`);
+      } else if (latest && newer(latest, config.version)) {
+        result.latestRuntimeVersion = latest;
+        notices.push(`Runtime ${latest} is available on main. Use the trusted installer to update from ${config.version}.`);
+      }
+      if (saved?.pin.revision === commit && bundled === (saved.pin.origin === 'bundled')) {
+        const mismatch = new Error('Saved guidance differs from the checked revision.');
+        if (selected.length !== saved.objects.size) throw mismatch;
+        for (const item of selected) {
+          if (bundled ? sha(await item.read()) !== saved.pin.files[item.name] : saved.objects.get(item.name) !== item.id) throw mismatch;
+        }
+      } else {
+        await directory(tasks);
+        snapshot = await writeSnapshot(tasks, result.task, saved, selected, {
+          schema: 1, skill: config.skill, repository: config.repository, revision: commit, task: result.task,
+          createdAt: new Date().toISOString(), runtimeVersion, minimumRuntime: minimum, ...(bundled ? { origin: 'bundled' } : {})
+        });
+        if (saved) notices.push('Guidance changed. Recheck affected reviews.');
+      }
+    }
+    result.guidance = join(snapshot, 'SKILL.md');
+    if (notices.length) result.notice = notices.join(' ');
+    return result;
+  } finally {
+    if (lock) { await lock.close(); await rm(join(cache, '.sync-lock')); }
+  }
+}
+
+export async function start({ project, runtime, source, revision, fromDir } = {}) {
+  if (fromDir !== undefined && (revision !== undefined || source !== undefined)) throw new Error('Bundled guidance takes no revision or source.');
+  if (revision !== undefined) throw new Error('Guidance follows main. Remove the revision option.');
+  return sync({ project, runtime, source, fromDir });
+}
+export async function resume({ project, task, runtime, cached, source } = {}) {
+  if (typeof task !== 'string' || !taskPattern.test(task)) throw new Error('Invalid saved task ID.');
+  return sync({ project, task, runtime, cached, source });
 }
 async function main() {
-  const { values, positionals } = parseArgs({ options: { project: { type: 'string' }, task: { type: 'string' }, revision: { type: 'string' }, 'from-dir': { type: 'string' }, help: { type: 'boolean' } }, allowPositionals: true });
+  const { values, positionals } = parseArgs({ options: { project: { type: 'string' }, task: { type: 'string' }, 'from-dir': { type: 'string' }, help: { type: 'boolean' } }, allowPositionals: true });
   const [action, ...extra] = positionals;
-  if (values.help || !action) { console.log('Usage: node scripts/sync-guidance.mjs start|resume|cached|pin --project DIR [--task ID] [--revision COMMIT] [--from-dir DIR]\nstart --from-dir DIR snapshots bundled guidance from a local folder, offline, instead of fetching public main.\nA runtime that carries bundled-guidance/ (the macOS bundle) uses it for start when no folder or revision is given.\nOnly guidance refreshes. Executable helpers stay in the installed runtime; every action returns the one installed now.'); return; }
-  if (extra.length || !values.project || !['start', 'resume', 'cached', 'pin'].includes(action)) throw new Error('Choose an action and --project DIR.');
-  if (values['from-dir'] !== undefined && action !== 'start') throw new Error('Invalid guidance action options.');
-  if ((action === 'start' && (values.task || values.revision)) || (action === 'pin' && (!values.revision || values.task)) || (['resume', 'cached'].includes(action) && (!values.task || values.revision))) throw new Error('Invalid guidance action options.');
-  const result = ['start', 'pin'].includes(action) ? await start({ project: values.project, revision: values.revision, ...(values['from-dir'] !== undefined ? { fromDir: values['from-dir'] } : {}) }) : await resume({ project: values.project, task: values.task, cached: action === 'cached' });
-  console.log(JSON.stringify(result, null, 2));
+  if (values.help || !action) {
+    console.log('Usage: node scripts/sync-guidance.mjs start|resume|cached --project DIR [--task ID] [--from-dir DIR]\nstart and resume check main for compatible guidance. Offline bundles use their installed guidance.\ncached reads the last verified snapshot without checking for updates. Executable helpers always stay local.');
+    return;
+  }
+  if (extra.length || !values.project || !['start', 'resume', 'cached'].includes(action)) throw new Error('Choose an action and --project DIR.');
+  if (action === 'start' ? values.task : !values.task || values['from-dir'] !== undefined) throw new Error('Invalid guidance action options.');
+  const result = action === 'start' ? await start({ project: values.project, fromDir: values['from-dir'] }) : await resume({ project: values.project, task: values.task, cached: action === 'cached' });
+  console.log(JSON.stringify(result));
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(await realpath(resolve(process.argv[1]))).href) main().catch(error => { console.error(error.message); process.exitCode = 1; });
