@@ -18,7 +18,8 @@ Codex question tool exposed in this session, or a normal chat question if unavai
 Do not switch modes just to obtain a tool or assume a tool name is always present.
 Show the description/preview in chat first; keep the question short and self-contained.
 
-Default to a guided slide-by-slide walkthrough. Suggested choices: approve this
+Review a draft as a whole. For individual proposals without a draft,
+default to a guided slide-by-slide walkthrough. Suggested choices: approve this
 design, change this design, or review remaining designs together. Accept free text,
 including “approve the rest.” Batch review presents the remaining descriptions
 before asking for approval. Users can explicitly choose autonomous construction.

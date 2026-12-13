@@ -5,70 +5,47 @@ description: Create, redesign, edit and visually review editable Google Slides o
 
 # Harness Slides
 
-The AI owns story and design unless supplied. A user can provide a brief, source
-documents or an existing deck; never require them to type commands or design an
-outline or JSON. Default to Google Slides, built as an editable PPTX and
-imported through Google Drive; honor explicit PowerPoint requests. Branding is
-optional and comes from a brand skill or template, not this engine: apply its
-selected contract and assets and do not mix identities. Without one, the
-draft/build path uses neutral profiles and layouts.
+At start or resume announce “Using Harness Slides v<runtimeVersion>”. Read
+references here. Run helpers only from this session's returned **runtime**,
+including `node scripts/harness-slides.mjs version` for offline checks.
+Keep work in the user's project and leave the installation unchanged.
 
-For new creative work, follow [design](references/design.md) (generated art is
-one option, not a quota) and the [walkthrough](references/design-walkthrough.md): actual user approval of
-concrete slide proposals before building, and native output shown for revisions
-after, unless the user explicitly asked for autonomy or waived that checkpoint.
+Own story, design, commands and JSON unless supplied. On bare invocation offer
+create, edit, preview, resume/restore or review/export. Ask only for missing
+material decisions. Resolve local prerequisites within scope. Respect provider
+and external permissions. Default to Google Slides via editable PPTX import.
+Honor PowerPoint requests. Use one selected brand contract or template, or
+neutral defaults.
 
-## Agent entrypoint
+## Load only the current step
 
-At start or resume, tell the user “Using Harness Slides v<runtimeVersion>” (the
-runtime's version, not the guidance revision). Resolve references in this
-guidance snapshot, but run every command, including `version` for an offline
-check, from the **runtime** this session's start or resume returned, never the
-snapshot or a path kept from an earlier session. Write artifacts in the user's project; keep the installed skill unchanged.
+Use compact inspections, selected records and `--help COMMAND`. For existing
+decks, confirm scope and slides via [intake](references/intake.md). Work on a copy.
 
-Accept the plain-language request; the AI prepares scenes and
-patches. A bare invocation should offer create, edit, preview, resume/restore or
-review/export and ask for the relevant brief, deck or workspace. Ask only for
-missing material decisions. Resolve local prerequisites within scope; provider
-access and external changes retain their normal authorization requirements.
-
-For an existing deck, resolve editing freedom and target slides using
-[intake](references/intake.md). Honor choices already supplied. Preserve the
-source; work on a copy.
-
-## Load only this task's path
-
-| Task | Read |
+| Task | Guidance |
 | --- | --- |
-| New deck or full rework | [Draft](references/draft.md) it and get the story approved; it says how the look is settled, following the [walkthrough](references/design-walkthrough.md), whose checkpoints a studio runner never skips. Then build with [design](references/design.md) and [compositions](references/compositions.md) |
-| Redesign that keeps the content | [Design](references/design.md), [walkthrough](references/design-walkthrough.md) and [proposal](references/proposal.md), then [compositions](references/compositions.md) |
-| Recreate a poster, PDF or another tool's deck in a brand, keeping its look | [Intake](references/intake.md)'s Recreate freedom, then [recreating a source](references/recreate.md) and [compositions](references/compositions.md) |
-| More than about ten content slides, in a harness that runs subagents | Also [parallel build](references/parallel-lead.md), once the walkthrough is approved |
-| A deck that compositions cannot express | [Other methods](references/authoring.md); load only the one chosen |
-| Polish, content-preserving patch or selected-slide edit | [PPTX editing](references/editing.md); for a Google deck, export it first |
-| Google Drive sign-in, export, import or previews | [Google Slides](references/google-slides.md) |
-| Writing a brand add-on or choosing among templates | [Brand add-ons](references/brand-addons.md); [template reuse](references/templates.md) only for inspection/composition. A deck that only uses an exported brand contract needs neither |
-| Final rendering and verification | A composed deck: [deliver](references/compose-deliver.md). Otherwise [review](references/review.md); its first table says which checks apply |
-| Scene or composition project studio, resume and version controls | [Workspace](references/workspace.md) |
-| Custom image generation or setup, supplied images or generated art a deck uses | [Images](references/images.md) |
-| Assess, add or replace meaningful icons | [Icon opportunities](references/icon-opportunities.md) |
+| New or full rework | [Draft](references/draft.md) and [walkthrough](references/design-walkthrough.md) for story and look |
+| Content-preserving redesign | [Design](references/design.md), [proposal](references/proposal.md) and walkthrough |
+| Recreate source appearance | [Recreate](references/recreate.md) then compositions |
+| Creative build | [Design](references/design.md) and [compositions](references/compositions.md). For 10+ content slides consider [parallel build](references/parallel-lead.md) after approval |
+| Beyond compositions | [Authoring](references/authoring.md) and only the chosen method |
+| Polish, brand only or scoped patch | [Editing](references/editing.md). Export Google decks first |
+| Google access, export, import or preview | [Drive only](references/google-slides.md). On access failure request sign-in again and stop |
+| Write a brand adapter or inspect templates | [Brand add-ons](references/brand-addons.md) or [templates](references/templates.md). Skip both for an exported contract |
+| Assets | [Images](references/images.md) or [icons](references/icon-opportunities.md) as needed |
+| Studio, versions or resume | [Workspace](references/workspace.md) |
+| Final checks | [Composition delivery](references/compose-deliver.md) or [other review](references/review.md) |
 
-`node scripts/harness-slides.mjs --help` lists the commands; `--help COMMAND`
-prints one command's options. Use compact inspections and selected records. Read a method's contract only when
-using that method. Load one brand and one delivery format. Assets and script
-implementations need not enter context to execute helpers.
+## Delivery
 
-## Delivery contract
-
-- Reach Google only through Drive, as [Google Slides](references/google-slides.md)
-  says; if Drive fails, have the user sign in again and try no other route.
-- Retain editable text, shapes, tables, diagram relationships and chart data.
-  Do not rasterize a slide or silently discard unsupported objects.
-- Preserve content, structure, notes, links and protected artwork within the
-  agreed editing scope. Use revision/hash preconditions; stop on stale state.
-- Render and inspect each built or changed slide while its design context is
-  fresh. Fix defects, then inspect every slide in the final deck and its rhythm.
-  Record actual findings against the exact rendered revision.
-- HTML is a composition preview, not proof of native layout fidelity. Structural
-  checks do not prove visual quality. Unrendered output is an unreviewed draft.
-- Report what was verified and any remaining limitations.
+- For creative work get actual approval of concrete proposals before building.
+  Show native renders for revisions afterward. Honor explicit autonomy or
+  checkpoint waivers. Studio runners retain their checkpoints.
+- Preserve content, structure, notes, links and protected artwork within scope.
+  Keep text, shapes, tables, diagram relationships and chart data editable.
+  Never flatten slides or silently drop objects. Check revisions and hashes.
+  Stop on stale state.
+- Render and inspect each changed slide promptly, fix defects, then inspect all
+  final slides and deck rhythm. Bind findings to the exact rendered revision.
+  HTML and structural checks alone leave an unreviewed draft. Report checks
+  and remaining limitations.

@@ -23,7 +23,7 @@ async function fixture(t) {
   const commit = async () => { await exec('git', ['-C', source, 'add', '.']); await exec('git', ['-C', source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Fixture update']); return (await exec('git', ['-C', source, 'rev-parse', 'HEAD'])).stdout.trim(); };
   return { dir, source, runtime, project, commit, first: await commit() };
 }
-test('new work sees main advancement; resumed work retains its guidance without network and pins no runtime', async t => {
+test('start and resume follow main, reusing unchanged snapshots and keeping the latest offline', async t => {
   const f = await fixture(t), first = await start(f);
   assert.equal(first.runtimeVersion,'0.2.0');assert.match(first.runtimeDigest,/^[a-f0-9]{64}$/);assert.equal(first.revision, f.first); assert.equal(first.runtime, f.runtime);
   const snapshot = join(first.guidance, '..');
@@ -34,11 +34,22 @@ test('new work sees main advancement; resumed work retains its guidance without 
   assert.equal(pin.runtimeVersion, '0.2.0'); assert.equal(pin.minimumRuntime, '0.2.0'); assert.doesNotMatch(JSON.stringify(pin), new RegExp(f.runtime.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   await writeFile(join(f.source, 'SKILL.md'), `---\nname: ${skill}\n---\nSecond guidance\n`); const secondCommit = await f.commit();
   const second = await start(f); assert.equal(second.revision, secondCommit);
+  const options = { ...f, task: first.task };
+  assert.equal((await resume({ ...options, cached: true })).revision, f.first);
+  const refreshed = await resume(options);
+  assert.equal(refreshed.revision, secondCommit);
+  assert.equal(refreshed.task, first.task);
+  assert.equal(refreshed.freshness, 'current-at-resume');
+  assert.match(refreshed.notice, /Guidance changed/);
+  assert.match(await readFile(first.guidance, 'utf8'), /First guidance/);
+  assert.equal((await resume(options)).guidance, refreshed.guidance);
+  assert.equal(await tasks(f), 2);
+  assert.equal((await resume({ ...options, cached: true })).guidance, refreshed.guidance);
   await rm(f.source, { recursive: true });
   const continued = await resume({ ...f, task: first.task });
-  assert.equal(continued.runtimeVersion,'0.2.0');assert.equal(continued.runtimeDigest,first.runtimeDigest);assert.equal(continued.freshness, 'pinned'); assert.equal(continued.revision, f.first);
-  assert.equal(continued.runtime, f.runtime); assert.equal('notice' in continued, false); assert.equal('startedRuntimeVersion' in continued, false);
-  assert.match(await readFile(continued.guidance, 'utf8'), /First guidance/);
+  assert.equal(continued.runtimeVersion,'0.2.0');assert.equal(continued.runtimeDigest,first.runtimeDigest);assert.equal(continued.freshness, 'offline'); assert.equal(continued.revision, secondCommit);
+  assert.equal(continued.runtime, f.runtime); assert.match(continued.notice, /Could not check/); assert.equal('startedRuntimeVersion' in continued, false);
+  assert.match(await readFile(continued.guidance, 'utf8'), /Second guidance/);
   const cached=await resume({ ...f, task: first.task, cached: true });assert.equal(cached.freshness, 'cached-by-choice');assert.equal(cached.runtimeVersion,'0.2.0');
 });
 test('a changed guidance snapshot is refused on resume; a changed runtime is not', async t => {
@@ -99,11 +110,30 @@ test('the newest entry the installed runtime satisfies is used; with none, the t
   await assert.rejects(start(f), error => /requires 0\.11\.0 or newer; installed 0\.1\.9/.test(error.message) && !/index/.test(error.message));
   assert.equal(await tasks(f), before);
 });
-test('a pinned revision is never swapped for older guidance', async t => {
-  const f = await fixture(t); await guide(f, 'Second'); await needs(f, '0.3.0'); await index(f, { '0.2.0': f.first }); const head = await f.commit();
-  await assert.rejects(start({ ...f, revision: head }), error => /requires 0\.3\.0 or newer; installed 0\.2\.0/.test(error.message) && !/index/.test(error.message));
-  const pin = await start({ ...f, revision: f.first });
-  assert.equal(pin.revision, f.first); assert.equal(pin.freshness, 'current-at-start'); assert.equal('notice' in pin, false);
+test('a compatible runtime still gets an update notice, and a new minimum is checked again on resume', async t => {
+  const f = await fixture(t), first = await start(f);
+  const options = { ...f, task: first.task };
+  await writeFile(join(f.source, 'guidance/manifest.json'), JSON.stringify({ schema: 1, skill, entry: 'SKILL.md', minimumRuntime: '0.2.0', version: '0.3.0' }));
+  const update = await f.commit();
+  const result = await resume(options);
+  assert.equal(result.latestRuntimeVersion, '0.3.0');
+  assert.equal(result.runtimeVersion, '0.2.0');
+  assert.match(result.notice, /trusted installer/);
+  await needs(f, '0.4.0'); await f.commit();
+  await assert.rejects(resume(options), /requires 0\.4\.0/);
+  assert.equal((await resume({ ...options, cached: true })).revision, update);
+  await index(f, { '0.2.0': update }); const latest = await f.commit();
+  assert.equal((await resume(options)).freshness, 'last-compatible');
+  await installed(f, '0.4.0');
+  assert.equal((await resume(options)).revision, latest);
+});
+test('a saved task cannot redirect its latest snapshot outside the task folder', async t => {
+  const f = await fixture(t), first = await start(f);
+  const pointer = join(first.guidance, '..', 'latest');
+  await writeFile(pointer, '../outside');
+  await assert.rejects(resume({ ...f, task: first.task }), /Invalid saved guidance pointer/);
+  await rm(pointer); await symlink(first.guidance, pointer);
+  await assert.rejects(resume({ ...f, task: first.task }), /regular guidance file/);
 });
 test('a malformed compatibility index refuses rather than guessing', async t => {
   const f = await fixture(t), path = join(f.source, 'guidance/compatibility.json'); await guide(f, 'Second'); await needs(f, '0.3.0');
@@ -161,10 +191,9 @@ test('rejects symlink or executable guidance and unsafe caches', async t => {
   const cache = join(f.project, '.' + skill, 'guidance'); await rm(cache, { recursive: true });
   await symlink(f.runtime, cache); await assert.rejects(start(f), /Unsafe guidance directory/);
 });
-test('pins an approved ancestor explicitly and rejects other commits or malformed task IDs', async t => {
+test('rejects explicit revision selection and malformed task IDs', async t => {
   const f = await fixture(t); await writeFile(join(f.source, 'references/design.md'), 'New'); await f.commit();
-  const pin = await start({ ...f, revision: f.first }); assert.equal(pin.revision, f.first);
-  await assert.rejects(start({ ...f, revision: 'a'.repeat(40) }), /fetch failed/);
+  await assert.rejects(start({ ...f, revision: f.first }), /follows main/);
   await assert.rejects(resume({ ...f, task: '../escape' }), /Invalid saved task/);
 });
 test('refresh lock refuses concurrent updates without deleting another owner’s lock', async t => {
@@ -203,7 +232,6 @@ test('start, resume and cached hand out the stable installed address, never the 
     const started = await start({ ...f, runtime }); assert.equal(started.runtime, f.current);
     assert.equal((await resume({ ...f, runtime, task: started.task })).runtime, f.current);
     assert.equal((await resume({ ...f, runtime, task: started.task, cached: true })).runtime, f.current);
-    assert.equal((await start({ ...f, runtime, revision: f.first })).runtime, f.current);
     assert.doesNotMatch(await readFile(join(started.guidance, '..', 'pin.json'), 'utf8'), /versions/);
   }
 });
@@ -212,9 +240,9 @@ test('after an update, saved work resumes on the installed runtime at the same a
   assert.equal(pin.runtime, f.current); assert.equal(pin.runtimeVersion, '0.2.0'); assert.equal('notice' in pin, false);
   const old = f.runtime; await f.put('0.3.0-bbbbbbbbbbbbbbbbbbbb', '0.3.0', 'New installed helper'); await rm(old, { recursive: true }); await rm(f.source, { recursive: true });
   for (const cached of [false, true]) {
-    const continued = await resume({ project: f.project, task: pin.task, runtime: f.current, cached });
+    const continued = await resume({ ...f, task: pin.task, runtime: f.current, cached });
     assert.equal(continued.runtime, f.current); assert.equal(continued.runtimeVersion, '0.3.0'); assert.equal(continued.startedRuntimeVersion, '0.2.0');
-    assert.notEqual(continued.runtimeDigest, pin.runtimeDigest); assert.equal(continued.revision, f.first); assert.equal(continued.freshness, cached ? 'cached-by-choice' : 'pinned');
+    assert.notEqual(continued.runtimeDigest, pin.runtimeDigest); assert.equal(continued.revision, f.first); assert.equal(continued.freshness, cached ? 'cached-by-choice' : 'offline');
     assert.match(continued.notice, /started on runtime 0\.2\.0 and continues on the installed 0\.3\.0/); assert.equal(continued.notice.includes('\n'), false);
     assert.match(await readFile(continued.guidance, 'utf8'), /First guidance/);
   }
@@ -227,14 +255,14 @@ test('a pin written by an earlier version resumes on the current runtime after i
   await chmod(file, 0o600); await writeFile(file, JSON.stringify(legacy, null, 2) + '\n'); await chmod(file, 0o400);
   const old = f.runtime; await f.put('0.3.0-bbbbbbbbbbbbbbbbbbbb', '0.3.0', 'New installed helper'); await rm(old, { recursive: true }); await rm(f.source, { recursive: true });
   await assert.rejects(readdir(old), /ENOENT/);
-  const continued = await resume({ project: f.project, task: started.task, runtime: f.current });
+  const continued = await resume({ ...f, task: started.task, runtime: f.current });
   assert.equal(continued.runtime, f.current); assert.equal(continued.runtimeVersion, '0.3.0'); assert.equal(continued.startedRuntimeVersion, '0.2.0'); assert.match(continued.notice, /0\.2\.0.*0\.3\.0/);
   assert.equal(continued.revision, f.first); assert.match(await readFile(continued.guidance, 'utf8'), /First guidance/);
   // Nothing was migrated: the saved pin is exactly as the earlier version left it.
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), legacy);
   // A pin whose recorded folder still exists but no longer matches is equally unbound.
   await mkdir(join(old, 'scripts'), { recursive: true }); await writeFile(join(old, 'package.json'), JSON.stringify({ name: 'something-else', version: '9.9.9' }));
-  assert.equal((await resume({ project: f.project, task: started.task, runtime: f.current })).runtime, f.current);
+  assert.equal((await resume({ ...f, task: started.task, runtime: f.current })).runtime, f.current);
 });
 test('saved guidance that needs a newer runtime than the one installed is refused with the update message', async t => {
   const f = await installedFixture(t); await f.put('0.3.0-bbbbbbbbbbbbbbbbbbbb', '0.3.0', 'Newer helper');
@@ -242,17 +270,18 @@ test('saved guidance that needs a newer runtime than the one installed is refuse
   const pin = await start({ ...f, runtime: f.current }); assert.equal(pin.runtimeVersion, '0.3.0'); assert.equal(pin.freshness, 'current-at-start');
   // An older release is installed again: these instructions may name commands it does not have.
   await f.put('0.2.0-aaaaaaaaaaaaaaaaaaaa', '0.2.0', 'First helper');
-  for (const cached of [false, true]) await assert.rejects(resume({ project: f.project, task: pin.task, runtime: f.current, cached }), /^Error: Saved guidance needs a newer installed runtime: requires 0\.3\.0 or newer; installed 0\.2\.0\. Update with this skill’s trusted installer\.$/);
+  for (const cached of [false, true]) await assert.rejects(resume({ ...f, task: pin.task, runtime: f.current, cached }), /^Error: (Saved|Current) guidance needs a newer installed runtime: requires 0\.3\.0 or newer; installed 0\.2\.0\. Update with this skill’s trusted installer\.$/);
   // New work on that older runtime still gets the existing refusal, or older guidance through the compatibility index.
   await assert.rejects(start({ ...f, runtime: f.current }), /^Error: Current guidance needs a newer installed runtime: requires 0\.3\.0 or newer; installed 0\.2\.0\. Update with this skill’s trusted installer\.$/);
   await index(f, { '0.2.0': f.first }); await f.commit();
   const older = await start({ ...f, runtime: f.current }); assert.equal(older.freshness, 'last-compatible'); assert.equal(older.revision, f.first); assert.equal(older.runtime, f.current);
   // With the newer runtime back, the saved task continues; a pin with a malformed minimum is invalid rather than trusted.
   await f.put('0.3.0-bbbbbbbbbbbbbbbbbbbb', '0.3.0', 'Newer helper');
-  assert.equal((await resume({ project: f.project, task: pin.task, runtime: f.current })).runtimeVersion, '0.3.0');
-  const file = join(pin.guidance, '..', 'pin.json'), saved = JSON.parse(await readFile(file, 'utf8'));
+  const refreshed = await resume({ ...f, task: pin.task, runtime: f.current });
+  assert.equal(refreshed.runtimeVersion, '0.3.0');
+  const file = join(refreshed.guidance, '..', 'pin.json'), saved = JSON.parse(await readFile(file, 'utf8'));
   await chmod(file, 0o600); await writeFile(file, JSON.stringify({ ...saved, minimumRuntime: 'latest' }));
-  await assert.rejects(resume({ project: f.project, task: pin.task, runtime: f.current }), /Invalid saved guidance pin/);
+  await assert.rejects(resume({ ...f, task: pin.task, runtime: f.current }), /Invalid saved guidance pin/);
 });
 
 // A project can arrive with a .harness-slides/guidance/repository.git someone else made. Nothing in it may choose
@@ -300,7 +329,7 @@ test('a planted guidance repository cannot substitute objects or history', async
   let result = await start(f);
   assert.equal(result.revision, head); assert.match(await readFile(result.guidance, 'utf8'), /Second guidance/);
   markers = await planted(f, async state => { await borrow(state); await mkdir(join(state.repository, 'info'), { recursive: true }); await writeFile(join(state.repository, 'info/grafts'), `${head} ${foreign}\n`); });
-  await assert.rejects(start({ ...f, revision: foreign }), /fetch failed/);
+  assert.equal((await start(f)).revision, head);
   // A repository whose commondir points at another one would have git use that one's config, objects and refs.
   markers = await planted(f, async ({ repository }) => writeFile(join(repository, 'commondir'), join(other.source, '.git') + '\n'));
   result = await start(f); assert.equal(result.revision, head); assert.match(await readFile(result.guidance, 'utf8'), /Second guidance/);

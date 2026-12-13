@@ -1,21 +1,14 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { readFile, writeFile, mkdir, rm, realpath } from 'node:fs/promises';
+import { writeFile, mkdir, rm, realpath } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { json, saveJson, digest } from './lib/common.mjs';
+import { json, saveJson } from './lib/common.mjs';
 import { contract, coverage, sceneFindings } from './lib/scene.mjs';
 import { pptxTool } from './lib/presentation-tools.mjs';
-import { initWorkspace, loadWorkspace, saveScene, restoreVersion, history, buildWorkspace, applyWorkspace, workspaceQuality, recordWorkspaceCritique, workspaceStatus } from './lib/workspace.mjs';
-import { startStudio } from './lib/studio.mjs';
-import { prepareReview, finalizeReview, markReview, assessReview, inspectReview, reviewPackets } from './lib/slide-review.mjs';
 import { snapshotDeck, copyGoogleDeck, googleSession, compileGoogleScene, compileGoogleNotes, verifyGoogleSceneReadback, verifyGooglePreservation } from './lib/google-slides.mjs';
 import { request, checkDriveAccess, probeGooglePresentation, exportDeck, importDeck } from './google-drive-deck.mjs';
-import { renderPptxScene, composePptx } from './lib/pptx-render.mjs';
-import { install } from './install.mjs';
-import { chooseTemplate } from './lib/template-routing.mjs';
 import { runtimeVersion, capabilities } from './lib/runtime-version.mjs';
-import { searchRecipes } from './lib/layouts.mjs';
 import {proposeDesign,respondDesign,designStatus,getApprovedDesign,presentDesign,requireSceneDesign,designRevisionOf} from './lib/design-session.mjs';
 import {refuse,refusal,imageProblem} from './lib/refusals.mjs';
 const usage=`  --version | version
@@ -146,7 +139,77 @@ const seeHelp='See: node scripts/harness-slides.mjs --help';
 // Flags each action reads unconditionally; without one the action cannot run.
 const required={workspace:{init:['project','file'],save:['project','file','expected'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project'],critique:['project','assessment'],apply:['project']},design:{propose:['project','file'],status:['project'],check:['project'],respond:['project','file'],present:['project']},studio:['project'],pptx:{inspect:['file'],patch:['file','plan'],compare:['file','after'],align:['file'],changes:['file','after'],render:['file'],compose:['plan']},template:{inspect:['file','output'],choose:['file']},scene:{validate:['file']},deck:{inspect:['file'],compile:['file']},delivery:{inspect:['file']},icons:{copy:['plan']},google:{compile:['file','template','output'],notes:['file','template','output'],verify:['file','template']}};
 const placeholder={project:'DIR',expected:'DIGEST',version:'v000001',slide:'ID',output:'PATH'};
-const commands=['version','design','delivery','outline','compose','deck','setup','images','assets','scene','workspace','pptx','template','google','drive','icons','studio','review','doctor','install','layouts'];
+const commandFlags={
+  version:[],
+  design:{propose:['project','file','expected','mode','brand','json'],
+    status:['project','json'],
+    check:['project','json'],
+    respond:['project','file','json'],
+    present:['project','output','revision','accept-findings','json']},
+  delivery:{inspect:['file','format','companion']},
+  outline:{contract:['brand','fonts'],
+    check:['file','brand','fonts'],
+    draft:['file','brand','output','fonts'],
+    start:['file','brand','output','fonts']},
+  compose:{contract:['brand','fonts'],
+    compile:['file','brand','output','fonts','design-project','asset-project','section','json','project','outline'],
+    layouts:['brand'],
+    merge:['file','output'],
+    critique:['file','assessment'],
+    sheet:['image','output'],
+    render:['file','output'],
+    preview:['file','output','slide','file-id','renderer','new-preview-file','pool-size','refresh','fonts','design-project','section','json','project']},
+  deck:{contract:['id'],
+    inspect:['file'],
+    compile:['file','brand','output','fonts','design-project']},
+  setup:{images:['provider']},
+  images:{status:['provider','json'],
+    check:['provider','json'],
+    generate:['project','id','prompt-file','output','reference','model','design-project','slide','provider','style','aspect','size','api','alt','json'],
+    download:['project','id','provider','alt','json']},
+  assets:{'add-supplied':['project','alt','source','restrictions','id','kind','json'],
+    icon:['project','id','alt','brand','json'],
+    status:['project','design-project','json'],
+    check:['project','design-project','brand','json']},
+  scene:{contract:[],
+    validate:['file','required']},
+  workspace:{init:['project','file','format','template','source','required','brand','design-report','fonts','design-project'],
+    save:['project','file','expected','note'],
+    restore:['project','version','expected'],
+    build:['project'],
+    history:['project'],
+    status:['project'],
+    repair:['project','slide'],
+    quality:['project','slide'],
+    critique:['project','assessment'],
+    apply:['project','dry-run']},
+  pptx:{inspect:['file','slide','object','json'],
+    patch:['file','plan','output'],
+    compare:['review-context','brand','file','after','allow'],
+    align:['file','slide','output'],
+    changes:['file','after','output'],
+    render:['file','output','brand','design-project'],
+    compose:['plan','output']},
+  template:{inspect:['file','output'],
+    choose:['file','id','query','format']},
+  google:{compile:['file','template','output','local-images','design-project'],
+    notes:['file','template','output'],
+    verify:['file','template','source'],
+    snapshot:['file-id','output'],
+    copy:['file-id','name'],
+    previews:['file-id','output']},
+  drive:{check:[],
+    export:['file-id','output'],
+    import:['file','name','folder-id'],
+    pool:[]},
+  icons:{copy:['plan']},
+  studio:['project','port'],
+  review:['review-context','finalize','file','previews','compiled','output','refresh','mark','revision','note','status','soffice','pdftoppm','pdfinfo','assessment','design-project','native-snapshot','decisions','quality-report','slide','packets','renderer','file-id','new-preview-file','pool-size','json'],
+  doctor:['google-check','file-id','format'],
+  install:['dry-run','home','shared'],
+  layouts:['query','id','limit']
+};
+const commands=Object.keys(commandFlags);
 async function run(v,p) {
   const [command,action,...extra]=p;
   if(!command||v.help||command==='help'){
@@ -156,10 +219,9 @@ async function run(v,p) {
   // Two asset actions name their subject: the supplied file, or the brand icon ID.
   const subject=command==='assets'&&['add-supplied','icon'].includes(action)?extra.shift():undefined;
   if(extra.length)throw new Error(`Too many arguments: ${extra.map(x=>`"${x}"`).join(', ')} after ${[command,action,subject].filter(Boolean).join(' ')}. ${seeHelp}`);
-  const single=['studio','review','doctor','install','layouts','version'];
-  if(single.includes(command)&&action)throw new Error('This command has no action argument');
-  const allowed={design:{propose:['project','file','expected','mode','brand','json'],status:['project','json'],check:['project','json'],respond:['project','file','json'],present:['project','output','revision','accept-findings','json']},delivery:{inspect:['file','format','companion']},version:[],outline:{contract:['brand','fonts'],check:['file','brand','fonts'],draft:['file','brand','output','fonts'],start:['file','brand','output','fonts']},compose:{contract:['brand','fonts'],compile:['file','brand','output','fonts','design-project','asset-project','section','json','project','outline'],layouts:['brand'],merge:['file','output'],critique:['file','assessment'],sheet:['image','output'],render:['file','output'],preview:['file','output','slide','file-id','renderer','new-preview-file','pool-size','refresh','fonts','design-project','section','json','project']},deck:{contract:['id'],inspect:['file'],compile:['file','brand','output','fonts','design-project']},setup:{images:['provider']},images:{status:['provider','json'],check:['provider','json'],generate:['project','id','prompt-file','output','reference','model','design-project','slide','provider','style','aspect','size','api','alt','json'],download:['project','id','provider','alt','json']},assets:{'add-supplied':['project','alt','source','restrictions','id','kind','json'],icon:['project','id','alt','brand','json'],status:['project','design-project','json'],check:['project','design-project','brand','json']},scene:{contract:[],validate:['file','required']},workspace:{init:['project','file','format','template','source','required','brand','design-report','fonts','design-project'],save:['project','file','expected','note'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project','slide'],critique:['project','assessment'],apply:['project','dry-run']},pptx:{inspect:['file','slide','object','json'],patch:['file','plan','output'],compare:['review-context','brand','file','after','allow'],align:['file','slide','output'],changes:['file','after','output'],render:['file','output','brand','design-project'],compose:['plan','output']},template:{inspect:['file','output'],choose:['file','id','query','format']},google:{compile:['file','template','output','local-images','design-project'],notes:['file','template','output'],verify:['file','template','source'],snapshot:['file-id','output'],copy:['file-id','name'],previews:['file-id','output']},drive:{check:[],export:['file-id','output'],import:['file','name','folder-id'],pool:[]},icons:{copy:['plan']},studio:['project','port'],review:['review-context','finalize','file','previews','compiled','output','refresh','mark','revision','note','status','soffice','pdftoppm','pdfinfo','assessment','design-project','native-snapshot','decisions','quality-report','slide','packets','renderer','file-id','new-preview-file','pool-size','json'],doctor:['google-check','file-id','format'],install:['dry-run','home','shared'],layouts:['query','id','limit']}[command];
-  const flags=Array.isArray(allowed)?allowed:allowed?.[action];
+  if(Array.isArray(commandFlags[command])&&action)throw new Error('This command has no action argument');
+  const allowed=Object.hasOwn(commandFlags,command)?commandFlags[command]:undefined;
+  const flags=Array.isArray(allowed)?allowed:allowed&&Object.hasOwn(allowed,action)?allowed[action]:undefined;
   if(!flags)throw new Error(allowed?`${action?`${command} has no action "${action}"`:`${command} needs an action`}. Its actions: ${Object.keys(allowed).join(', ')}. ${seeHelp}`:`Unknown command "${command}". Commands: ${commands.join(', ')}. ${seeHelp}`);
   for(const key of Object.keys(v))if(!flags.includes(key))throw new Error(`--${key} is not valid for this command`);
   // A flag the command reads unconditionally is asked for by name, before a missing path surfaces as a Node error.
@@ -181,7 +243,9 @@ async function run(v,p) {
   else if(command==='assets'){const m=await import('./lib/assets.mjs');result=action==='add-supplied'?await m.addSupplied({...v,file:subject}):action==='icon'?await m.recordIcon({...v,icon:subject}):action==='status'?await m.assetStatus(v):await m.checkAssets(v);}
   else if(command==='scene'&&action==='validate'){const s=await json(v.file);result={coverage:coverage(s,v.required?await json(v.required):[]),findings:sceneFindings(s)};}
   else if(command==='workspace') {
-    if(['status','history','build','restore'].includes(action)&&await (await import('./lib/composition-project.mjs')).isCompositionProject(v.project)){const m=await import('./lib/composition-project.mjs');result=action==='status'?await m.compositionStatus(v.project):action==='history'?(await m.loadCompositionProject(v.project)).versions:action==='build'?await m.buildCompositionProject(v.project):await m.restoreCompositionProject({root:v.project,id:v.version,expectedDigest:v.expected});}
+    const { initWorkspace, loadWorkspace, saveScene, restoreVersion, history, buildWorkspace, applyWorkspace, workspaceQuality, recordWorkspaceCritique, workspaceStatus } = await import('./lib/workspace.mjs');
+    const m=await import('./lib/composition-project.mjs');
+    if(['status','history','build','restore'].includes(action)&&await m.isCompositionProject(v.project)){result=action==='status'?await m.compositionStatus(v.project):action==='history'?(await m.loadCompositionProject(v.project)).versions:action==='build'?await m.buildCompositionProject(v.project):await m.restoreCompositionProject({root:v.project,id:v.version,expectedDigest:v.expected});}
     else if(action==='init')result=await initWorkspace({root:v.project,scene:await json(v.file),format:v.format,template:v.template,source:v.source,requiredSources:v.required?await json(v.required):[],brandContract:v.brand?await json(v.brand):undefined,designReport:v['design-report']?await json(v['design-report']):undefined,fonts:v.fonts?await json(v.fonts):undefined,designProject:v['design-project'],base:dirname(resolve(v.file))});
     else if(action==='save')result=await saveScene({root:v.project,scene:await json(v.file),expectedDigest:v.expected,note:v.note});
     else if(action==='restore')result=await restoreVersion({root:v.project,id:v.version,expectedDigest:v.expected});
@@ -194,8 +258,10 @@ async function run(v,p) {
     else if(action==='repair'){const w=await loadWorkspace(v.project),slide=w.scene.slides.find(s=>s.id===v.slide);if(!slide)throw new Error('Unknown slide');result={version:w.current.id,expectedDigest:w.current.sceneDigest,slide,quality:await workspaceQuality(v.project,slide.id),next:'Patch only selected objects; save with expected digest, rebuild and render'};}
     else throw new Error('Unknown workspace action');
   } else if(command==='studio') {
+    const { startStudio } = await import('./lib/studio.mjs');
     const studio=await startStudio({root:v.project,port:v.port?Number(v.port):0});console.log(`Harness Slides Studio: ${studio.url}\nPress Ctrl-C to stop.`);for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>studio.close().then(()=>process.exit()));return;
   } else if(command==='pptx') {
+    const { renderPptxScene, composePptx } = await import('./lib/pptx-render.mjs');
     if(action==='inspect'){const deck=await pptxTool('inspect',[v.file]);if(v.json)result=deck;else{const slides=v.slide?deck.slides.filter(s=>s.number===Number(v.slide)):deck.slides;result={sha256:deck.sha256,size:deck.size,slides:slides.map(s=>({number:s.number,id:s.id,title:s.title,objects:s.objects.filter(o=>!v.object||o.id===v.object).map(({id,name,type,text,box,contentHash})=>({id,name,type,text,box,contentHash}))}))};}}
     else if(action==='patch')result=await pptxTool('patch',[v.file,v.plan,v.output]);
     else if(action==='compare')result=await pptxTool('compare',[v.file,v.after,...(v.allow?[v.allow]:[])]);
@@ -205,6 +271,7 @@ async function run(v,p) {
     else if(action==='compose')result=await composePptx({...await json(v.plan),output:v.output});
     else throw new Error('Unknown PPTX action');
   } else if(command==='template') {
+    const { chooseTemplate } = await import('./lib/template-routing.mjs');
     if(action==='inspect'){const d=await pptxTool('inspect',[v.file]);const c={version:1,sourceSha256:d.sha256,canvas:d.size,observedTokens:d.observedTokens,layouts:d.layouts,slides:d.slides.map(({id,number,title,objects,layoutPart})=>({id,number,title,objects,layoutPart})),authority:'Observed native source; a brand add-on supplies usage policy'};await saveJson(v.output,c);result={output:v.output,layouts:c.layouts.length,slides:c.slides.length};}
     else if(action==='choose')result=chooseTemplate(await json(v.file),{id:v.id,query:v.query,format:v.format});else throw new Error('Unknown template action');
   } else if(command==='google') {
@@ -213,12 +280,18 @@ async function run(v,p) {
     else if(action==='snapshot'){const deck=await snapshotDeck(v['file-id'],await googleSession());await saveJson(v.output,deck);result={output:v.output,slides:deck.slides.length,revision:deck.revisionId};}
     else if(action==='copy')result=await copyGoogleDeck(v['file-id'],v.name,await googleSession());
     else if(action==='previews')result=await nativePreviews({fileId:v['file-id'],output:v.output});else throw new Error('Unknown Google action');
-  } else if(command==='layouts')result=searchRecipes({query:v.query,id:v.id,limit:v.limit?Number(v.limit):3});
+  } else if(command==='layouts') {
+    const { searchRecipes } = await import('./lib/layouts.mjs');
+    result=searchRecipes({query:v.query,id:v.id,limit:v.limit?Number(v.limit):3});
+  }
   else if(command==='drive') {
     if(action==='check')result=await checkDriveAccess();else if(action==='export')result=await exportDeck({fileId:v['file-id'],output:v.output});else if(action==='import')result=await importDeck({file:v.file,name:v.name,folderId:v['folder-id']});else if(action==='pool')result=await (await import('./lib/preview-pool.mjs')).poolStatus();else throw new Error('Unknown Drive action');
-  } else if(command==='review')result=v.finalize?await finalizeReview({output:v.output,revision:v.revision,note:v.note}):v.mark?await markReview({output:v.output,revision:v.revision,numbers:v.mark.split(',').map(Number),note:v.note,status:v.status}):v.assessment?await assessReview({output:v.output,revision:v.revision,assessment:await json(v.assessment)}):v.slide?await inspectReview({output:v.output,slide:v.slide}):v.packets?await reviewPackets({output:v.output}):await prepareReview({reviewContextFile:v['review-context'],renderer:v.renderer,fileId:v['file-id'],newPreviewFile:v['new-preview-file'],poolSize:v['pool-size'],designProject:v['design-project'],nativeSnapshot:v['native-snapshot'],decisions:v.decisions,qualityReport:v['quality-report'],file:v.file,previews:v.previews,compiled:v.compiled,output:v.output,refresh:v.refresh,soffice:v.soffice,pdftoppm:v.pdftoppm,pdfinfo:v.pdfinfo});
+  } else if(command==='review') {
+    const { prepareReview, finalizeReview, markReview, assessReview, inspectReview, reviewPackets } = await import('./lib/slide-review.mjs');
+    result=v.finalize?await finalizeReview({output:v.output,revision:v.revision,note:v.note}):v.mark?await markReview({output:v.output,revision:v.revision,numbers:v.mark.split(',').map(Number),note:v.note,status:v.status}):v.assessment?await assessReview({output:v.output,revision:v.revision,assessment:await json(v.assessment)}):v.slide?await inspectReview({output:v.output,slide:v.slide}):v.packets?await reviewPackets({output:v.output}):await prepareReview({reviewContextFile:v['review-context'],renderer:v.renderer,fileId:v['file-id'],newPreviewFile:v['new-preview-file'],poolSize:v['pool-size'],designProject:v['design-project'],nativeSnapshot:v['native-snapshot'],decisions:v.decisions,qualityReport:v['quality-report'],file:v.file,previews:v.previews,compiled:v.compiled,output:v.output,refresh:v.refresh,soffice:v.soffice,pdftoppm:v.pdftoppm,pdfinfo:v.pdfinfo});
+  }
   else if(command==='icons'&&action==='copy')result=await pptxTool('icon-copy',[JSON.stringify(await json(v.plan))]);
-  else if(command==='install')result=await install({home:v.home,shared:v.shared,dryRun:v['dry-run'],dependencies:true});
+  else if(command==='install')result=await (await import('./install.mjs')).install({home:v.home,shared:v.shared,dryRun:v['dry-run'],dependencies:true});
   else if(command==='doctor'){
     // Which installation answered: the stable address to run helpers from, and the version behind it now.
     const {runtime,runtimeVersion:installedVersion}=await runtimeVersion();

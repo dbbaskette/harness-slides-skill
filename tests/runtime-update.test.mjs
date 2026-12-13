@@ -106,8 +106,9 @@ test('helpers run through the installed pointer and a skill link, and saved work
   await exec('git',['-C',source,'-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgsign=false','commit','-qm','Fixture guidance']);
   const helper=await import(pathToFileURL(join(link,'scripts/sync-guidance.mjs')).href),started=await helper.start({project,source});
   assert.equal(started.runtime,current);assert.equal(started.runtimeVersion,pkg.version);
-  const resumeCli=async()=>JSON.parse(await node(join(started.runtime,'scripts/sync-guidance.mjs'),'resume','--project',project,'--task',started.task));
-  const same=await resumeCli();assert.equal(same.runtime,current);assert.equal(same.runtimeDigest,started.runtimeDigest);assert.equal('notice' in same,false);
+  // Exercise the actual resume command without giving it access to a network Git client.
+  const resumeCli=async()=>JSON.parse((await exec(process.execPath,[join(started.runtime,'scripts/sync-guidance.mjs'),'resume','--project',project,'--task',started.task],{env:{HOME:home,PATH:join(dir,'no-tools')}})).stdout);
+  const same=await resumeCli();assert.equal(same.runtime,current);assert.equal(same.runtimeDigest,started.runtimeDigest);assert.equal(same.freshness,'offline');assert.match(same.notice,/Could not check/);
 
   // The update: the old folder is gone, and the recorded runtime path still runs, now as the new version.
   const second=await install({source:await newerSource(dir),home,shared});

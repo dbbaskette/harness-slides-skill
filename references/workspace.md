@@ -28,12 +28,12 @@ node scripts/harness-slides.mjs workspace status --project DIR
 node scripts/harness-slides.mjs studio --project DIR
 ```
 
-Open the printed loopback URL. Select an object in the preview, adjust its text
-or geometry, and save. The studio uses the existing scene renderer; it does not
-embed a model account or require a specific coding harness. The agent can update
-the scene using CLI save with the expected digest, while a person uses the studio.
-Stale saves are rejected. Brand-only/polish uses native editing; content-preserving
-redesign retains the scene's text and slide order.
+Open the loopback URL. Jump by title or step through slides. Select an
+object on the slide or in the list, including thin lines and hidden objects.
+Save with the button or Cmd/Ctrl+S. Save or discard before switching, building
+or restoring. On stale state, copy any unsaved words before reloading.
+The agent can still use CLI save with the expected digest. Use native editing
+for brand-only work and polish. Redesign keeps text and slide order.
 A studio that reuses earlier slide inspections follows [inspection reuse](review-reuse.md).
 
 The server binds to 127.0.0.1, uses a random workspace URL, checks Host and Origin,

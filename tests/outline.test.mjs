@@ -101,3 +101,23 @@ test('outline check, draft and start work from the command line and feed the bui
   await writeFile(file,JSON.stringify({...deck,direction:undefined}));
   await assert.rejects(()=>run('start','--file',file,'--brand',brandFile,'--output',join(dir,'b3')),e=>/the build needs a direction/.test(e.stderr));
 });
+
+test('draft review filters retain slide numbers, jump targets and notes',{skip:process.env.HARNESS_BROWSER_TESTS!=='1'},async t=>{
+  const {chromium}=await import('playwright'),browser=await chromium.launch();
+  t.after(()=>browser.close());
+  const {html}=await draftOutline(outline([content('first_slide'),content('other_slide')]),await live(await temporary(t)));
+  const page=await browser.newPage({viewport:{width:390,height:820}});
+  page.setDefaultTimeout(5000);
+  await page.setContent(html);
+  await page.getByLabel('Findings only').check();
+  assert.equal(await page.locator('figure:visible').count(),1);
+  assert.equal(await page.locator('figure:visible').getAttribute('id'),'other_slide');
+  await page.getByLabel('Speaker notes').uncheck();
+  assert.equal(await page.locator('.notes:visible').count(),0);
+  await page.getByLabel('Jump to slide').selectOption('1');
+  assert.equal(await page.locator('figure:focus').getAttribute('id'),'other_slide');
+  await page.getByLabel('Findings only').uncheck();
+  await page.getByLabel('Speaker notes').check();
+  assert.equal(await page.locator('.notes:visible').count(),2);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+});

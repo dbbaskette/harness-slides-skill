@@ -6,6 +6,8 @@ Create **editable PowerPoint or Google Slides presentations** with Claude Code,
 Codex, or Cursor. Bring a brief, source documents, or an existing deck. Your
 agent handles the story, design, build, and visual review.
 
+[Get started](#get-started) · [Edit in Studio](#edit-in-studio) · [Update Harness Slides](#update-harness-slides)
+
 ## Get started
 
 ### 1. Install
@@ -49,8 +51,9 @@ example in ./example-work and open its preview studio.”
 
 ## What happens next
 
-1. **Approve the story.** Review a draft of the whole deck and adjust its wording
-   and order.
+1. **Approve the story.** Open the draft to review wording and order across
+   the deck. Jump to a slide by title, toggle **Speaker notes**, or select
+   **Findings only** to focus on slides that need attention.
 2. **Choose the look.** Pick from rendered sample slides, or use your established
    template and style.
 3. **Build and review.** The agent builds editable slides, inspects the rendered
@@ -84,9 +87,24 @@ Use the same skill entrypoint for follow-up requests:
 | Resume a project | “Continue the deck in ./deck-work and fix the remaining findings.” |
 | Restore earlier work | “Show the saved versions of ./deck-work so I can choose one to restore.” |
 
-Use the project path your agent returns. The studio is useful for quick edits;
-its browser preview is approximate. Inspect the actual PowerPoint or Google
-Slides render before sharing the deck.
+## Edit in Studio
+
+Ask your agent to open Studio using the project path it returned. On a phone,
+the slide appears above the editing controls.
+
+![Studio showing a selected slide title, editable text and dimensions, and version history](docs/assets/studio-editor.png)
+
+| To do this | In Studio |
+| --- | --- |
+| Find a slide | Pick its title from the list or use the previous and next arrows. |
+| Select a hard-to-click object | Open **All objects** and choose the line, shape, or text from the list. |
+| Make a change | Edit the text or adjust position and size where available. Composed decks support text edits here. |
+| Keep or discard an edit | Press **Cmd+S** or **Ctrl+S** to save a new version. **Discard** resets the unsaved fields. |
+| Bring back an earlier draft | Choose it in **Version history** and select **Restore as new version**. Later versions stay available. |
+
+If a save fails, your edits stay in the form. If another editor changed the
+draft, copy any unsaved text before reloading. After building, check layout
+and charts in PowerPoint or Google Slides before sharing.
 
 ## Add images
 
@@ -109,13 +127,32 @@ for key setup, provider options, and limitations.
 - **Google access is unavailable:** follow [Google setup](references/google-slides.md)
   or request a local PowerPoint deck.
 
-To update, install a newer published release with the same installer. Guidance
-refreshes automatically for new work; executable helpers update through the
-installer, which replaces the previous version. Existing projects continue on
-the new version with their saved instructions.
-See [versions and updates](docs/releases.md) for details.
+## Update Harness Slides
+
+Every start and resume checks `main` for the latest compatible instructions.
+You can continue with the same task ID. If instructions change, the agent
+rechecks affected reviews. If the check fails offline, the agent tells you
+when it uses the last verified copy.
+
+When a newer runtime is available, update the executable tools from your
+original checkout on `main` and start a new agent session.
+
+```sh
+git pull --ff-only origin main
+bash scripts/Install-Harness-Slides.sh
+```
+
+The self-contained macOS bundle uses its included instructions offline.
+Run `./install.sh` from a newer bundle to update both instructions and tools.
+See [versions and updates](docs/releases.md) for compatibility details.
 
 ## For developers
+
+The CLI loads modules by command and reads version history concurrently.
+In a local test with 50 saved versions, median workspace status time fell
+from 25.5 ms to 4.0 ms compared with 1.7.0 (11 runs after warmup, macOS,
+Node.js 22.23.1). Loading only the guidance needed for the current step
+reduced estimated startup instructions from 1,627 to 932 tokens.
 
 See [development setup and checks](docs/development.md),
 [verification and known limits](docs/verification.md), and

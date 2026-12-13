@@ -38,7 +38,7 @@ test('bundled guidance starts offline with the bundle revision, and its task res
   // The bundle can change or go away; the task keeps its own snapshot.
   await rm(f.bundled, { recursive: true });
   const continued = await resume({ project: f.project, runtime: f.runtime, task: first.task });
-  assert.equal(continued.freshness, 'pinned'); assert.equal(continued.revision, revision); assert.match(await readFile(continued.guidance, 'utf8'), /Bundled guidance/);
+  assert.equal(continued.freshness, 'offline'); assert.equal(continued.revision, revision); assert.match(await readFile(continued.guidance, 'utf8'), /Bundled guidance/);
   assert.equal((await resume({ project: f.project, runtime: f.runtime, task: first.task, cached: true })).freshness, 'cached-by-choice');
 });
 test('bundled guidance is refused when it needs a newer runtime, has a bad record or holds a link', async t => {
@@ -93,6 +93,12 @@ test('a runtime that carries bundled-guidance/ starts from it when no folder, so
   const other = 'b'.repeat(40);
   await writeFile(join(f.bundled, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: other }));
   assert.equal((await run(f)).revision, other);
+  await writeFile(join(shipped, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: other }));
+  await writeFile(join(shipped, 'SKILL.md'), 'Updated bundle');
+  const refreshed = await resume({ project: f.project, runtime: f.runtime, task: result.task });
+  assert.equal(refreshed.revision, other);
+  assert.equal(refreshed.freshness, 'bundled');
+  assert.equal(await readFile(refreshed.guidance, 'utf8'), 'Updated bundle');
   // A record for this skill with a bad revision is still the bundle's: it is refused, not skipped for the network.
   await writeFile(join(shipped, 'guidance-source.json'), JSON.stringify({ schema: 1, skill, revision: 'main' }));
   await assert.rejects(start({ project: f.project, runtime: f.runtime }), /Invalid bundled guidance source record/);

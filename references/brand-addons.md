@@ -17,9 +17,8 @@ Template manifests may specify `id`, `format`, `useWhen` terms, `priority`,
 wins. Ambiguous matches require a decision; previews do not establish authority.
 
 Harness Brand keeps private assets and thin adapters; it resolves this separately
-installed runtime. New tasks fetch public instructions, while existing work
-retains its guidance revision. Each start or resume returns the runtime to use:
-run executable commands from it and set `HARNESS_SLIDES_ROOT` to it for Brand
+installed runtime. Start and resume check for updated guidance and return the
+runtime to use. Run executable commands from it and set `HARNESS_SLIDES_ROOT` to it for Brand
 adapters, and do not keep a runtime path from an earlier session.
 Instruction refresh never installs or executes repository scripts. The trusted
 standalone installer serves Codex, Claude Code and Cursor; runtime updates remain

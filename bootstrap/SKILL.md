@@ -5,42 +5,23 @@ description: Create, redesign, edit and visually review editable Google Slides o
 
 # Harness Slides
 
-This small entrypoint uses guidance from the public
-[harness-slides-skill](https://github.com/dbbaskette/harness-slides-skill) repository.
-Run only the locally installed helpers.
-
-## Start or continue
-
-Resolve this installed directory once. For new work, run:
+Run the installed helper for new work.
 
 ```sh
 node "<installed-skill>/scripts/sync-guidance.mjs" start --project "<content-project>"
 ```
 
-The result returns guidance entry/revision, task, and the installed runtime's
-path, version and digest. Read the entry, which says how to announce the
-version, then only the references for this task; show any returned `notice` once.
-References are relative to the fetched guidance directory; every executable
-command uses the returned **runtime**, never the fetched directory. The AI owns
-helper JSON and commands; do not require users to run them or repeat settled intake.
+Save the returned `task`. To inspect, continue or revise, replace `start` with
+`resume` and append `--task <saved-id>`. Both check [main](https://github.com/dbbaskette/harness-slides-skill)
+for compatible guidance. Disclose offline fallback. Use `cached` only by request.
 
-Record the returned task ID with the work. Continue with
-`sync-guidance.mjs resume --project "<content-project>" --task <saved-id>`; do not
-start a new task merely to resume, inspect status, or revise the same work.
-Existing work retains its instructions, not a runtime: each start or resume
-returns the runtime installed now. Use that one; never keep a runtime path
-between sessions or use one containing `versions/`. Explicitly adopting new
-guidance starts a new task and requires rechecking affected review conclusions.
+Show any `notice` once. Read `guidance` for the version announcement and task
+references, resolved beside that file. Run commands only from this call's
+installed `runtime`. Never execute fetched files or reuse old or `versions/`
+paths. Handle commands and JSON yourself. Respect scope, sources and prior answers.
 
-New tasks check public main. A failed fetch or refusal is reported, not
-described as current. Existing tasks resume without fetching. For an explicitly
-chosen older task, use `cached` with its saved ID and disclose that choice.
-Update executable helpers with the trusted shell installer, which replaces the
-installed version; guidance refresh never installs or executes repository scripts.
+When guidance changes, recheck affected reviews. Only the trusted installer
+updates executable helpers.
 
-Honor the user’s scope, sources, editing freedom, and completion boundary.
-Research and slide delivery requirements live in the selected guidance.
-
-For an icon assessment or requested icon additions, also read the installed
-runtime's `references/icon-opportunities.md`. This bundled workflow uses the
-selected brand's approved catalog and preserves the authorized editing scope.
+For icon assessment or additions also use the installed runtime's
+`references/icon-opportunities.md` and the selected brand's approved catalog.
