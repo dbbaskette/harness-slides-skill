@@ -2,6 +2,24 @@
 // cell values, never the table dimensions, chart type or external links.
 import {codeSpans, withCodeTicks} from './scene.mjs';
 
+// Saved by someone else since this page loaded: reloading helps, unlike for any other refusal.
+export const changed = message => Object.assign(new Error(message), {stale:true});
+
+const kinds = {text:'text',shape:'box',line:'line',table:'table',chart:'chart',image:'picture'};
+// What the version list says about a save, in the reader's terms rather than object IDs.
+export function editNote(scene, edits) {
+  const touched = new Set(), names = [];
+  for (const {id,fields} of edits) {
+    const i = scene.slides.findIndex(s => s.id === id || s.elements.some(e => e.id === id));
+    touched.add(i + 1);
+    const e = scene.slides[i]?.elements.find(e => e.id === id);
+    names.push(Object.hasOwn(fields,'notes') ? 'notes' : e?.role === 'title' || id.endsWith('_title') ? 'title' : kinds[e?.type] ?? 'object');
+  }
+  const pages = [...touched].sort((a,b) => a-b);
+  return 'Edited ' + (edits.length === 1 ? names[0] : edits.length + ' items') + ' on slide' + (pages.length === 1 ? ' ' : 's ') +
+    (pages.length > 4 ? pages.slice(0,3).join(', ') + ' and ' + (pages.length-3) + ' more' : pages.join(', ').replace(/, (\d+)$/,' and $1'));
+}
+
 export function batch(data) {
   const edits = data.edits === undefined ? [{id:data.id,fields:data.fields}] : data.edits;
   if (!Array.isArray(edits) || !edits.length || edits.some(edit =>
@@ -16,7 +34,7 @@ export function dataFields(e) {
   if (e.type !== 'chart' || e.sheetsChart) return;
   const labels = e.series[0].labels;
   if (!e.series.every(row => row.labels.length === labels.length && row.labels.every((v,i)=>v===labels[i]))) return;
-  return {series:e.series.map(({name,values})=>({name,values})), categories:labels, source:e.source,
+  return {series:e.series.map(({name,values})=>({name,values})), categories:labels, source:e.source, title:e.title ?? '',
     ...(e.chartType !== 'pie' ? {units:e.units ?? ''} : {})};
 }
 
@@ -32,6 +50,7 @@ export function validateData(e, data) {
   }
   const label = v => typeof v === 'string' && v.trim();
   if (!label(data.source) || (e.chartType !== 'pie' && typeof data.units !== 'string')) throw new Error('Provide a chart source and check the units.');
+  if (data.title !== undefined && typeof data.title !== 'string') throw new Error('The chart title is text.');
   if (!Array.isArray(data.categories) || data.categories.length !== base.categories.length || !data.categories.every(label) ||
       !Array.isArray(data.series) || data.series.length !== base.series.length ||
       data.series.some(s => !label(s?.name) || !Array.isArray(s.values) || s.values.length !== base.categories.length || !s.values.every(Number.isFinite))) {
@@ -66,8 +85,10 @@ export function applySceneEdits(scene, edits) {
       else {
         e.series = data.series.map(({name,values},i)=>({...e.series[i],name,values,labels:data.categories}));
         e.source = data.source;
-        if (data.units?.trim()) e.units = data.units;
-        else delete e.units;
+        for (const key of ['title','units']) {
+          if (data[key]?.trim()) e[key] = data[key];
+          else delete e[key];
+        }
       }
     }
     if (text === undefined) continue;

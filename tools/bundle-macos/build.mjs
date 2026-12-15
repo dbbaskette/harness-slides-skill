@@ -7,7 +7,10 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, renameSync,
 import { join, dirname, basename, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { tmpdir, homedir } from 'node:os';
+import { tmpdir } from 'node:os';
+import { componentDigests } from './components.mjs';
+import { checkInstall } from './check-install.mjs';
+import { checkWheelPins, refuseOverwrite, stageHarnessBrand, writeInstructions } from './release.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)), repo = resolve(here, '../..');
 const { values: options } = parseArgs({ options: { out: { type: 'string' }, cache: { type: 'string' }, 'keep-work': { type: 'boolean' }, 'harness-brand': { type: 'string' }, 'brand-data': { type: 'string' }, 'update-poppler': { type: 'boolean' }, help: { type: 'boolean' } } });
@@ -16,8 +19,8 @@ if (options.help) {
 Builds the Apple Silicon macOS zip from the committed HEAD. Default output: dist/.
 Poppler comes from the Homebrew bottles pinned in poppler-bottles.json, built for macOS 15; --update-poppler
 re-pins them to Homebrew's current versions (commit the file, then build again).
-The zip carries Harness Slides, Harness Brand (--harness-brand, default: the installed
-~/Library/Application Support/Harness Brand/current), the brand packs of --brand-data (default: the folder
+The zip carries Harness Slides, Harness Brand at the commit pinned in versions.env (fetched, or taken from the
+local clone given with --harness-brand), the brand packs of --brand-data (default: the folder
 \`harness-brand data\` reports), the Python wheels its rebranding needs and the bundled tools.
 It holds internal brand assets: do not share it outside the company.`);
   process.exit(0);
@@ -34,7 +37,7 @@ if (process.platform !== 'darwin' || process.arch !== 'arm64') fail('Build on an
 
 // Pins.
 const pins = Object.fromEntries(readFileSync(join(here, 'versions.env'), 'utf8').split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).map(line => { const at = line.indexOf('='); return [line.slice(0, at), line.slice(at + 1)]; }));
-for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'LIBREOFFICE_VERSION', 'LIBREOFFICE_URL', 'LIBREOFFICE_SHA256', 'LIBREOFFICE_SIZE_MB']) if (!pins[key]) fail(`versions.env is missing ${key}`);
+for (const key of ['NODE_VERSION', 'NODE_URL', 'NODE_SHASUMS_URL', 'NODE_SHA256', 'PYTHON_VERSION', 'PYTHON_URL', 'PYTHON_SHASUMS_URL', 'PYTHON_SHA256', 'GCLOUD_VERSION', 'GCLOUD_URL', 'GCLOUD_SHA256', 'LIBREOFFICE_VERSION', 'LIBREOFFICE_URL', 'LIBREOFFICE_SHA256', 'LIBREOFFICE_SIZE_MB', 'HARNESS_BRAND_VERSION', 'HARNESS_BRAND_COMMIT', 'HARNESS_BRAND_URL']) if (!pins[key]) fail(`versions.env is missing ${key}`);
 // The Python line (3.14) and wheel tag (cp314) follow PYTHON_VERSION, so moving the pin moves the wheels with it.
 const pyMatch = /^3\.(\d+)\.\d+\+\d{8}$/.exec(pins.PYTHON_VERSION);
 if (!pyMatch) fail('versions.env: PYTHON_VERSION must look like 3.14.11+20261211 (CPython version + python-build-standalone release).');
@@ -43,6 +46,8 @@ if (!/^https:\/\/download\.documentfoundation\.org\/.+\.dmg$/.test(pins.LIBREOFF
 
 // The zip is built from the committed tree, so it matches the revision it records.
 const commit = run('git', ['-C', repo, 'rev-parse', 'HEAD']).trim();
+// The installer, wrappers, pins and templates are read from this folder, so it must be as committed.
+if (!options['update-poppler'] && run('git', ['-C', repo, 'status', '--porcelain', '--', here]).trim()) fail('tools/bundle-macos has uncommitted changes. Commit them first, so the zip matches the commit it records.');
 if (run('git', ['-C', repo, 'status', '--porcelain']).trim()) log('WARNING: uncommitted changes are not included; the zip is built from HEAD ' + commit.slice(0, 12));
 const pkg = JSON.parse(run('git', ['-C', repo, 'show', 'HEAD:package.json']));
 const version = pkg.version, name = `harness-slides-macos-arm64-${version}`;
@@ -52,10 +57,13 @@ if (!/^\d+$/.test(epoch)) fail('SOURCE_DATE_EPOCH must be whole seconds since 19
 const builtAt = new Date(Number(epoch) * 1000).toISOString();
 
 // Harness Brand and the brand packs, chosen before anything is downloaded so a wrong folder fails fast.
-const brandSource = findBrandSources();
-
 mkdirSync(cache, { recursive: true });
 const work = join(out, `.work-${process.pid}`); rmSync(work, { recursive: true, force: true }); mkdirSync(work, { recursive: true });
+const brandSource = await findBrandSources();
+// A version number that was handed out keeps its contents.
+const zip = join(out, `${name}.zip`);
+try { refuseOverwrite(zip, { commit, brandsCommit: brandSource.head }); } catch (error) { rmSync(work, { recursive: true, force: true }); fail(error.message); }
+
 const stage = join(work, name), payload = join(stage, 'payload'), vendor = join(payload, 'vendor'), licenses = join(payload, 'licenses');
 for (const dir of [vendor, licenses, join(payload, 'bin')]) mkdirSync(dir, { recursive: true });
 
@@ -126,7 +134,7 @@ pruneNodeModules(join(runtime, 'node_modules'));
 archive(['SKILL.md', 'references', 'guidance'], guidance);
 writeFileSync(join(guidance, 'guidance-source.json'), JSON.stringify({ schema: 1, skill: 'harness-slides', revision: commit }, null, 2) + '\n');
 
-// Poppler: pdftoppm and pdfinfo with every non-system library, made relative to themselves and re-signed.
+// Poppler: pdftoppm, pdfinfo and pdftotext with every non-system library, made relative to themselves and re-signed.
 const poppler = relocatePoppler(join(vendor, 'poppler'));
 
 // Wrappers.
@@ -159,10 +167,8 @@ for (const script of ['install.sh', 'uninstall.sh']) { copyFileSync(join(here, s
 writeFileSync(join(stage, 'README.txt'), readFileSync(join(here, 'README-zip.txt'), 'utf8').replaceAll('@VERSION@', version).replaceAll('@FOLDER@', name).replaceAll('@BRAND_IDS@', brandSource.brands.map(b => b.id).join(', ')).replaceAll('@BRAND_NAMES@', brandSource.brands.map(b => b.name).join(', ')));
 
 // The cheat sheet: cheat-sheet/cheat-sheet.html printed to PDF with headless Chrome (HARNESS_CHROME to use another),
-// at the zip's top level and in the installed bundle folder. At most two US-Letter pages.
-const cheatName = 'Harness Slides Cheat Sheet.pdf';
-renderCheatSheet(join(stage, cheatName));
-copyFileSync(join(stage, cheatName), join(payload, cheatName));
+// in the installed bundle folder. At most two US-Letter pages.
+renderCheatSheet(join(payload, 'Harness Slides Cheat Sheet.pdf'));
 
 // No symbolic links in the zip: a folder unzipped on a shared or network drive (a VM's shared folder, a file server)
 // can fail to copy them, with "Too many levels of symbolic links". Runs before the self-check, which then proves the
@@ -174,7 +180,7 @@ checkMinMacOS(payload, MIN_MACOS);
 // Self-checks on the staged payload, with nothing from this machine on PATH.
 log('self-check');
 const bare = { HOME: mkdtempSync(join(tmpdir(), 'harness-bundle-home-')), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
-for (const [tool, args] of [['node', ['--version']], ['python3', ['--version']], ['gcloud', ['--version']], ['pdftoppm', ['-v']], ['pdfinfo', ['-v']]]) {
+for (const [tool, args] of [['node', ['--version']], ['python3', ['--version']], ['gcloud', ['--version']], ['pdftoppm', ['-v']], ['pdfinfo', ['-v']], ['pdftotext', ['-v']]]) {
   const result = spawnSync(join(payload, 'bin', tool), args, { env: bare, encoding: 'utf8' });
   if (result.status !== 0) fail(`${tool} does not run from the bundle: ${(result.stderr || result.stdout || String(result.error)).split('\n')[0]}`);
   log(`  ${tool}: ${(result.stdout.trim() || result.stderr.trim()).split('\n')[0]}`);
@@ -237,12 +243,20 @@ const components = componentDigests(payload);
 writeFileSync(join(payload, 'bundle.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(payload, 'bundle.json'), 'utf8')), components }, null, 2) + '\n');
 log(`components: ${Object.keys(components).length} (${Object.keys(components).join(', ')})`);
 
+// The zip's own installer and uninstaller, run from the staged folder in a temporary home.
+log('install check');
+try { const done = checkInstall(stage); log(`  install.sh and uninstall.sh: ok, with Harness Brand ${done.harnessBrand}`); } catch (error) { fail(`The staged bundle does not install: ${error.message}`); }
+
 // Zip.
-const zip = join(out, `${name}.zip`); rmSync(zip, { force: true }); rmSync(zip + '.sha256', { force: true });
-run('ditto', ['-c', '-k', '--norsrc', '--keepParent', stage, zip]);
-writeFileSync(zip + '.sha256', `${sha256(zip)}  ${basename(zip)}\n`);
+run('ditto', ['-c', '-k', '--norsrc', '--keepParent', stage, zip + '.part']);
+renameSync(zip + '.part', zip);
+const sum = sha256(zip);
+writeFileSync(zip + '.sha256', `${sum}  ${basename(zip)}\n`);
+const instructions = writeInstructions(readFileSync(join(here, 'instructions.txt.template'), 'utf8'), join(out, `Harness Slides ${version} - install instructions.txt`),
+  { VERSION: version, FOLDER: name, SIZE_MB: String(Math.round(statSync(zip).size / 1024 / 1024)), SHA256: sum, BRAND_NAMES: brandSource.brands.map(b => b.name).join(', '), LINK: '(PUT THE DOWNLOAD LINK HERE)' });
 if (!options['keep-work']) rmSync(work, { recursive: true, force: true });
 log(`built ${zip} (${(statSync(zip).size / 1024 / 1024).toFixed(1)} MB)`);
+log(`wrote ${instructions}: put the download link in it before you send it`);
 log('This zip holds internal brand assets: share it inside the company only.');
 
 // Fails the build if any Mach-O file under root needs a newer macOS than floor (its LC_BUILD_VERSION minos, or the
@@ -295,31 +309,6 @@ function flattenLinks(root) {
   };
   walk(root);
   log(`symbolic links: ${copied} replaced by copies, ${dropped} dropped`);
-}
-
-// The payload's components, the units install.sh replaces on an upgrade: each entry of the payload, except bundle.json
-// (written last by the install) and vendor/, whose tools (node, python, gcloud, poppler) are components of their own.
-// Each gets a sha256 over its sorted relative paths, each file's executable bit, size and contents, with its file count
-// and size.
-function componentDigests(root) {
-  const entries = readdirSync(root).filter(name => name !== 'bundle.json' && name !== 'vendor').concat(readdirSync(join(root, 'vendor')).map(name => `vendor/${name}`)).sort();
-  const result = {};
-  for (const rel of entries) {
-    const hash = createHash('sha256'), base = join(root, rel);
-    let files = 0, bytes = 0;
-    const add = (path, name) => {
-      const st = lstatSync(path);
-      if (st.isSymbolicLink()) fail(`${path} is a link; components hold regular files only.`);
-      if (st.isDirectory()) { hash.update(`d ${name}\0`); for (const child of readdirSync(path).sort()) add(join(path, child), name ? `${name}/${child}` : child); return; }
-      hash.update(`f ${name}\0${st.mode & 0o111 ? 'x' : '-'}\0${st.size}\0`); hash.update(readFileSync(path)); files++; bytes += st.size;
-    };
-    add(base, '');
-    result[rel] = { sha256: hash.digest('hex'), files, bytes };
-    // install.sh fills in runtime/SKILL.md (@BUNDLE@), so its size on disk differs from the zip's: listed apart, for
-    // install.sh's check that a reused component is still as installed.
-    if (rel === 'runtime') result[rel].rewritten = { 'SKILL.md': statSync(join(base, 'SKILL.md')).size };
-  }
-  return result;
 }
 
 // Removes every file or folder under root for which drop(name, isDirectory, relativePath) is true; returns bytes removed.
@@ -446,7 +435,7 @@ function relocatePoppler(target) {
   const ownId = file => run('otool', ['-D', file]).split('\n')[1]?.trim();
   const rpaths = file => { const lines = run('otool', ['-l', file]).split('\n'), found = []; lines.forEach((line, i) => { if (line.trim() === 'cmd LC_RPATH') { const path = lines.slice(i + 1, i + 4).map(l => /^\s*path (.*) \(offset/.exec(l)).find(Boolean); if (path) found.push(path[1]); } }); return found; };
   const libs = new Map(), queue = [], formulas = new Map();
-  for (const tool of ['pdftoppm', 'pdfinfo']) {
+  for (const tool of ['pdftoppm', 'pdfinfo', 'pdftotext']) {
     const source = realpathSync(join(prefix, 'bin', tool));
     if (run('lipo', ['-archs', source]).trim() !== 'arm64') fail(`${source} is not an arm64-only binary`);
     const dest = join(binDir, tool); copyFileSync(source, dest);
@@ -484,7 +473,7 @@ function relocatePoppler(target) {
     if (!job.isLib) chmodSync(job.dest, 0o755); else chmodSync(job.dest, 0o644);
     const from = cellarOf(job.source); if (from && !formulas.has(from.formula)) formulas.set(from.formula, from);
   }
-  log(`poppler: ${jobs.length - 2} libraries from ${formulas.size} Homebrew bottles (${lock.tag})`);
+  log(`poppler: ${jobs.length - 3} libraries from ${formulas.size} Homebrew bottles (${lock.tag})`);
   // What was shipped, after relocation and signing: bin/<tool> and lib/<dylib> with their sha256.
   const files = Object.fromEntries(jobs.map(job => [job.dest.slice(target.length + 1), sha256(job.dest)]).sort(([a], [b]) => a.localeCompare(b)));
   // Fontconfig would look for its configuration under Homebrew; the wrappers point it here instead.
@@ -494,7 +483,7 @@ function relocatePoppler(target) {
   const notices = [...formulas.values()].sort((a, b) => (a.formula === formula ? -1 : b.formula === formula ? 1 : a.formula.localeCompare(b.formula))).map(from => {
     const pin = used[from.formula] ?? {};
     const files = readdirSync(from.root).filter(file => /^(copying|licen[cs]e|copyright|notice|lgpl|gpl|mpl|cpl)/i.test(file) && statSync(join(from.root, file)).isFile()).map(file => join(from.root, file));
-    return { formula: from.formula, component: from.formula === formula ? 'Poppler (pdftoppm, pdfinfo)' : `${from.formula} (library used by Poppler)`, version: from.version, license: pin.license ?? 'see source', source: pin.source ?? pin.homepage ?? `https://formulae.brew.sh/formula/${from.formula}`, files };
+    return { formula: from.formula, component: from.formula === formula ? 'Poppler (pdftoppm, pdfinfo, pdftotext)' : `${from.formula} (library used by Poppler)`, version: from.version, license: pin.license ?? 'see source', source: pin.source ?? pin.homepage ?? `https://formulae.brew.sh/formula/${from.formula}`, files };
   });
   // Pins only what this build used: the formulas whose bottles supplied a shipped file.
   const pinned = Object.fromEntries([...formulas.keys()].sort().map(name => [name, used[name]]));
@@ -502,15 +491,14 @@ function relocatePoppler(target) {
   return { version: formulas.get(formula)?.version ?? 'unknown', notices, files, bottles: { tag: lock.tag, minMacOS: lock.minMacOS, formulae: Object.fromEntries(Object.entries(pinned).map(([name, pin]) => [name, { version: pin.version, sha256: pin.sha256 }])) } };
 }
 
-// The Harness Brand release and brands folder to bundle: --harness-brand (default: the installed one) and --brand-data
-// (default: the folder that Harness Brand reports). The brands folder is only read; the zip gets a trimmed copy.
-function findBrandSources() {
-  const given = options['harness-brand'] ?? join(homedir(), 'Library', 'Application Support', 'Harness Brand', 'current');
-  if (!existsSync(given)) fail(`No Harness Brand at ${given}. The zip always includes Harness Brand: install it on this Mac, or give --harness-brand DIR (a Harness Brand release folder).`);
-  const hb = realpathSync(resolve(given));
-  const hbPkg = (() => { try { return JSON.parse(readFileSync(join(hb, 'package.json'), 'utf8')); } catch { return null; } })();
-  if (hbPkg?.name !== 'harness-brand' || !/^\d+\.\d+\.\d+$/.test(String(hbPkg.version))) fail(`${hb} is not a Harness Brand release (package.json).`);
-  for (const file of ['SKILL.md', 'scripts/harness-brand.mjs', 'scripts/install-mac.mjs', 'rebrand/setup.sh', 'rebrand/requirements.txt']) if (!existsSync(join(hb, file))) fail(`${hb} has no ${file}.`);
+// The Harness Brand release and brands folder to bundle: the commit pinned in versions.env and --brand-data (default:
+// the folder that Harness Brand reports). The brands folder is only read; the zip gets a trimmed copy.
+async function findBrandSources() {
+  let hb;
+  try {
+    hb = await stageHarnessBrand({ url: pins.HARNESS_BRAND_URL, checkout: options['harness-brand'] && resolve(options['harness-brand']), commit: pins.HARNESS_BRAND_COMMIT, version: pins.HARNESS_BRAND_VERSION, cache, into: join(work, 'harness-brand') });
+    checkWheelPins(readFileSync(join(hb, 'rebrand', 'requirements.txt'), 'utf8'), readFileSync(join(here, 'wheels.txt'), 'utf8'));
+  } catch (error) { fail(String(error.stderr || error.message).trim()); }
   let data = options['brand-data'];
   if (!data) {
     try { data = JSON.parse(run(process.execPath, [join(hb, 'scripts', 'harness-brand.mjs'), 'data', '--json'])).folder; } catch (error) { fail(`Could not ask Harness Brand for its brands folder: ${String(error.stderr || error.message).split('\n')[0]}. Give --brand-data DIR.`); }
@@ -531,13 +519,13 @@ function findBrandSources() {
   const git = (...args) => { try { return run('git', ['-C', data, ...args]).trim(); } catch { return null; } };
   const head = git('rev-parse', 'HEAD'), dirty = head ? Boolean(git('status', '--porcelain')) : null;
   const dataVersion = existsSync(join(data, 'VERSION')) ? readFileSync(join(data, 'VERSION'), 'utf8').trim() : null;
-  log(`Harness Brand ${hbPkg.version} from ${hb}; brands ${brands.map(b => b.id).join(', ')} from ${data}${head ? ` (${head.slice(0, 12)}${dirty ? ', with uncommitted changes' : ''})` : ''}`);
+  log(`Harness Brand ${pins.HARNESS_BRAND_VERSION} (${pins.HARNESS_BRAND_COMMIT.slice(0, 12)}); brands ${brands.map(b => b.id).join(', ')} from ${data}${head ? ` (${head.slice(0, 12)}${dirty ? ', with uncommitted changes' : ''})` : ''}`);
   if (dirty) log('WARNING: the brands folder has uncommitted changes; the zip carries the files as they are now.');
-  return { hb, hbVersion: hbPkg.version, data, dataVersion, head, dirty, brands };
+  return { hb, hbVersion: pins.HARNESS_BRAND_VERSION, data, dataVersion, head, dirty, brands };
 }
 
-// Copies Harness Brand (without its installed rebranding runtime, snapshots and generated shortcuts, which the
-// installer makes again on the colleague's Mac), the brand packs and the wheels into the payload.
+// Copies Harness Brand (its rebranding runtime, snapshots and shortcuts are made by its installer on the colleague's
+// Mac), the brand packs and the wheels into the payload.
 function stageBrands() {
   const { hb, data, brands } = brandSource;
   const skipped = new Set(['.git', '.DS_Store', '__pycache__', 'node_modules']);
@@ -547,10 +535,7 @@ function stageBrands() {
     if (lstatSync(path).isSymbolicLink()) fail(`${path} is a link; the bundle copies regular files only.`);
     return true;
   } });
-  // Harness Brand: everything but rebrand/.venv, rebrand/.state, rebrand/runs, brand-skills/ and tests/.
-  const hbTarget = join(payload, 'harness-brand');
-  const hbSkip = path => [join(hb, 'rebrand', '.venv'), join(hb, 'rebrand', '.state'), join(hb, 'rebrand', 'runs'), join(hb, 'brand-skills'), join(hb, 'tests')].includes(path);
-  copyTree(hb, hbTarget, hbSkip);
+  copyTree(hb, join(payload, 'harness-brand'));
   // The brands: each brand's pack/, rebrand/, apply-brand/ and sources/ (pack check verifies the sealed sources), the
   // shared icon libraries' library.zip, README.md and VERSION. Not the brands repository's .git, docs/ or scripts/.
   const brandsTarget = join(payload, 'brands');
@@ -565,15 +550,15 @@ function stageBrands() {
   // this before the bundled node may run).
   const shortcuts = brands.map(b => b.shortcut).filter(Boolean);
   writeFileSync(join(payload, 'brand-shortcuts.txt'), shortcuts.join('\n') + '\n');
-  // The installer's helper that points Harness Brand's commands at the bundled tools.
+  // The installer's helpers: one points Harness Brand's commands at the bundled tools, the other says what an upgrade copies.
   mkdirSync(join(payload, 'installer'), { recursive: true });
-  copyFileSync(join(here, 'rewrite-harness-brand.mjs'), join(payload, 'installer', 'rewrite-harness-brand.mjs'));
+  for (const file of ['rewrite-harness-brand.mjs', 'components.mjs']) copyFileSync(join(here, file), join(payload, 'installer', file));
 
-  // Wheels for the rebranding runtime, downloaded with the bundled Python for macOS arm64, binary only.
+  // Wheels for the rebranding runtime, downloaded with the bundled Python for macOS arm64: exactly the files in wheels.txt.
   const wheels = join(payload, 'wheels');
   mkdirSync(wheels, { recursive: true });
   log(`pip download (bundled python ${pyLine}, macOS arm64 wheels)`);
-  run(join(vendor, 'python', 'bin', 'python3'), ['-m', 'pip', 'download', '--no-cache-dir', '--disable-pip-version-check', '--only-binary=:all:', '--platform', 'macosx_11_0_arm64', '--python-version', pyLine, '--implementation', 'cp', '--abi', pyTag, '-r', join(hbTarget, 'rebrand', 'requirements.txt'), '-d', wheels],
+  run(join(vendor, 'python', 'bin', 'python3'), ['-m', 'pip', 'download', '--no-cache-dir', '--disable-pip-version-check', '--only-binary=:all:', '--platform', 'macosx_11_0_arm64', '--python-version', pyLine, '--implementation', 'cp', '--abi', pyTag, '--no-deps', '--require-hashes', '-r', join(here, 'wheels.txt'), '-d', wheels],
     { env: { ...networkEnv, HOME: work, PIP_CONFIG_FILE: '/dev/null', PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, stdio: ['ignore', 'pipe', 'inherit'] });
   const wheelFiles = {};
   for (const file of readdirSync(wheels).sort()) {
@@ -601,7 +586,7 @@ function stageBrands() {
   return {
     notices: notices.map(({ note, ...item }) => item),
     manifest: {
-      harnessBrand: { version: brandSource.hbVersion, sourceFolder: basename(hb) },
+      harnessBrand: { version: brandSource.hbVersion, commit: pins.HARNESS_BRAND_COMMIT },
       brands: { ids: brands.map(b => b.id), shortcuts, version: brandSource.dataVersion, commit: brandSource.head, uncommittedChanges: brandSource.dirty },
       wheels: wheelFiles,
     },
@@ -618,14 +603,22 @@ function checkBrands(bare) {
   const expected = brandSource.brands.map(b => b.id);
   if (report.unusable?.length || JSON.stringify(report.usable) !== JSON.stringify(expected)) fail(`Bundled brands are not all usable: ${JSON.stringify(report)}`);
   log(`  harness-brand: ${expected.join(', ')} usable`);
-  const venv = mkdtempSync(join(tmpdir(), 'harness-bundle-venv-'));
+  const venv = mkdtempSync(join(tmpdir(), 'harness-bundle-venv-')); let toolsLost = null;
   try {
     run(join(payload, 'bin', 'python3'), ['-m', 'venv', join(venv, 'v')], { env: bare });
     run(join(venv, 'v', 'bin', 'python3'), ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', join(payload, 'harness-brand', 'rebrand', 'requirements.txt')], { env: { ...bare, PIP_NO_INDEX: '1', PIP_FIND_LINKS: join(payload, 'wheels'), PIP_NO_CACHE_DIR: '1', PIP_CONFIG_FILE: '/dev/null' } });
     run(join(venv, 'v', 'bin', 'python3'), ['-c', 'import pptx, docx, lxml.etree, PIL.Image'], { env: bare });
+    // A brand shortcut starts this interpreter directly, with none of the bundle's wrappers before it: Harness Brand
+    // (1.6.1 or later) must still find the bundle's tools.
+    const lookup = 'import sys, shutil; sys.path.insert(0, sys.argv[1]); import brand, render; print("\\n".join(str(shutil.which(n)) for n in sys.argv[2:]))';
+    const tools = ['gcloud', 'pdftoppm', 'pdftotext'];
+    const found = run(join(venv, 'v', 'bin', 'python3'), ['-B', '-c', lookup, join(payload, 'harness-brand', 'rebrand', 'scripts'), ...tools], { env: bare }).trim().split('\n');
+    const lost = tools.filter((tool, i) => !existsSync(found[i]) || realpathSync(found[i]) !== realpathSync(join(payload, 'bin', tool)));
+    if (lost.length) toolsLost = lost;
   } catch (error) { fail(`The rebranding runtime does not install offline from the bundled wheels: ${String(error.stderr || error.message).split('\n').slice(-3).join(' ')}`); }
   finally { rmSync(venv, { recursive: true, force: true }); }
-  log('  rebranding runtime: installs offline from the bundled wheels');
+  if (toolsLost) fail(`The bundled Harness Brand ${brandSource.hbVersion} does not find the bundle's ${toolsLost.join(', ')} when a brand shortcut starts it. Bundle Harness Brand 1.6.1 or later.`);
+  log('  rebranding runtime: installs offline from the bundled wheels; finds gcloud, pdftoppm and pdftotext without PATH');
 }
 
 function renderCheatSheet(pdf) {

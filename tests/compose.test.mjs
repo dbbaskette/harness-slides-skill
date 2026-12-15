@@ -23,7 +23,7 @@ test('contract text names every node type',()=>{for(const word of ['stack','grid
 test('validation rejects raw colors, unknown fields, bad edges and too many fills',()=>{
   const c=brand(),bad=canvas=>()=>validateComposition(deck(canvas),c);
   assert.throws(bad({type:'box',id:'raw_color',text:'x',fill:'#FF0000'}),/brand color role/);
-  assert.throws(bad({type:'box',id:'extra_key',text:'x',fontSize:9}),/unsupported node field/);
+  assert.throws(bad({type:'box',id:'extra_key',text:'x',fontSize:9}),/unsupported node field fontSize on a box/);
   assert.throws(bad({type:'text',id:'tiny_role',text:'x',textRole:'footnote'}),/textRole must be one of/);
   assert.throws(bad({type:'stack',direction:'row',children:[{type:'box',id:'same_name',text:'a'},{type:'box',id:'same_name',text:'b'}]}),/repeated ID/);
   assert.throws(bad({type:'stack',direction:'row',children:[{type:'box',id:'placed_abs',text:'a',at:{x:0,y:0,width:1,height:1}}]}),/only valid inside a free/);
@@ -208,7 +208,7 @@ test('a template layout slide carries a title and subtitle lines and no canvas',
   const comp={version:1,title:'Deck',slides:[{id:'cover_slide',title:'A long opening title that would not fit one content title line at all',layout:'Title 1 - dark',subtitle:'For solutions architects',detail:'October 2026',sources:['brief:test']},
     {id:'body_slide',title:'Body',sources:['brief:test'],canvas:{type:'box',id:'body_box',text:'x'}}]};
   const {scene,structure}=await compileComposition(comp,brand());
-  assert.deepEqual(structure.layouts,[{slide:'cover_slide',layout:'Title 1 - dark',placeholders:['cover_slide_subtitle','cover_slide_detail']}]);
+  assert.deepEqual(structure.layouts,[{slide:'cover_slide',layout:'Title 1 - dark',placeholders:['cover_slide_subtitle','cover_slide_detail'],drawn:true}]);
   assert.deepEqual(scene.slides[0].elements.map(e=>e.id),['cover_slide_title','cover_slide_subtitle','cover_slide_detail']);
   const bad=extra=>()=>validateComposition({version:1,title:'D',slides:[{id:'cover_slide',title:'T',sources:['brief:test'],...extra}]},brand());
   assert.throws(bad({layout:'Cover',canvas:{type:'spacer'}}),/has no canvas, edges, caveat or source/);assert.throws(bad({layout:'Cover',detail:'x'}),/detail needs a subtitle/);
@@ -237,7 +237,7 @@ test('a deck direction names its focal, neutral and meaning colors by brand role
   assert.throws(bad({...direction,meanings:{notARole:'x'}}),/direction\.meanings uses notARole, which is not a brand color role/);
   assert.throws(bad({...direction,meanings:{accentAqua:''}}),/say what accentAqua means/);
   assert.throws(bad({...direction,meanings:{headingPrimary:'x'}}),/the focal color cannot also carry a meaning/);
-  assert.throws(bad({...direction,mood:'bold'}),/unsupported direction field/);
+  assert.throws(bad({...direction,mood:'bold'}),/unsupported direction field mood/);
   assert.throws(bad({focal:'headingPrimary'}),/direction needs focal and neutral/);
 });
 
@@ -539,4 +539,52 @@ test('words over an image need a filled box behind them',async()=>{
   const panel=(await compileComposition(over([{type:'box',id:'panel_box',text:'Words on a panel',at}]),c)).scene;assert.ok(byId(panel,'panel_box').fill);
   await compileComposition(over([{type:'box',id:'card_box',children:[{type:'text',id:'card_text',text:'Words in a card'}],at}]),c);
   await compileComposition(deck({type:'stack',direction:'row',children:[{type:'image',id:'side_image',src:'photo.png',alt:'A ridge'},{type:'text',id:'side_text',text:'Words beside it'}]}),c);
+});
+
+test('without a native template a cover that does not fit its boxes is refused, as a content slide is',async()=>{
+  const cover=extra=>({version:1,title:'Deck',slides:[{id:'cover_slide',title:'Harbour plan',layout:'Cover',sources:['brief:test'],...extra}]}),long=n=>Array(n).fill('tide').join(' ');
+  await compileComposition(cover({subtitle:'Spring'}),brand());
+  await assert.rejects(()=>compileComposition(cover({title:long(80)}),brand()),/cover_slide\/title: needs [\d.]+pt of height but has 66pt.*shorten the title/);
+  await assert.rejects(()=>compileComposition(cover({subtitle:long(300),detail:long(200)}),brand()),/cover_slide: the subtitle and detail need [\d.]+pt of height at 20pt but have 360pt; shorten the text/);
+  await assert.rejects(()=>compileComposition(cover({subtitle:'h'.repeat(120)}),brand()),/cover_slide\/subtitle: the word "h+" needs/);
+  // With a template, its own placeholders hold the words, so these boxes prove nothing.
+  const templated=brand();templated.design.nativeTemplate={path:'/synthetic/source',sha256:'a'.repeat(64),layoutPart:'ppt/slideLayouts/slideLayout1.xml',masterPart:'ppt/slideMasters/slideMaster1.xml'};templated.revision=contractRevision(templated);
+  await compileComposition(cover({title:long(80)}),templated);
+});
+
+test('without a native template an opening slide stands its words together mid-slide with a larger title',async()=>{
+  const c=brand(),sl=c.design.slides,size=sl.typography.title.size,cover=async(title,extra={})=>{const {scene}=await compileComposition({version:1,title:'Deck',slides:[{id:'cover_slide',title,layout:'Cover',sources:['brief:test'],...extra}]},c);return id=>byId(scene,`cover_slide_${id}`);};
+  const short=await cover('Harbour plan',{subtitle:'Spring',detail:'Pier team'}),title=short('title'),sub=short('subtitle'),detail=short('detail');
+  assert.ok(title.fontSize>size);assert.ok(title.y>sl.contentBox.y&&title.y+title.height<sub.y&&sub.y+sub.height<detail.y&&detail.y+detail.height<sl.contentBox.y+sl.contentBox.height);
+  // A title that needs several lines is welcome here, though a content slide would refuse it.
+  const long=(await cover('The harbour plan moves every crew to the early tide and keeps the pier open all summer long'))('title');
+  assert.ok(long.height>sl.titleBox.height&&long.y+long.height<sl.contentBox.y+sl.contentBox.height);
+});
+
+// A word is refused for its width only when the brand's font is there to measure it; without it the fit is an estimate.
+const arial=async()=>{const {resolveFont}=await import('../scripts/lib/text-metrics.mjs');return Boolean((await resolveFont('Arial')).font&&(await resolveFont('Arial',{bold:true})).font);};
+const refusedWhenMeasured=async(compile,message)=>await arial()?assert.rejects(compile,message):compile();
+
+test('text without spaces between words is not one unbreakable word',async()=>{
+  const c=brand(),narrow=words=>deck({type:'stack',direction:'row',children:[{type:'text',id:'side_text',text:words},{type:'text',id:'wide_text',text:'x',weight:6}]});
+  for(const words of ['潮の満ち引きに合わせて作業員が到着します。','潮汐來臨之前船員已經到達港口','ทีมงานมาถึงก่อนน้ำขึ้นและออกจากท่าเรือ','조수간만의차이를미리확인하고도착합니다'])await compileComposition(narrow(words),c);
+  await refusedWhenMeasured(()=>compileComposition(narrow('Harbourmasterscertification'),c),/side_text: the word "Harbourmasterscertification" needs/);
+  await refusedWhenMeasured(()=>compileComposition(narrow('潮Harbourmasterscertification潮'),c),/the word "Harbourmasterscertification" needs/);
+});
+
+test('a word wider than its table column is refused, naming the column',async()=>{
+  const c=brand(),table=(widths,word='Harbourmasterscertification')=>deck({type:'table',id:'crew_table',widths,rows:[['Crew','Course','Days'],['Pier team',word,'4']]});
+  await refusedWhenMeasured(()=>compileComposition(table([3,1,3]),c),/slide_one\/crew_table: the word "Harbourmasterscertification" in column 2 needs [\d.]+pt but the column leaves [\d.]+pt; give the column a larger share in widths/);
+  await compileComposition(table([1,2,1]),c);await compileComposition(table([3,1,3],'Short words'),c);
+});
+
+test('a bulleted line is measured at the width its hanging indent leaves',async()=>{
+  const {measureText,resolveFont,bulletHang}=await import('../scripts/lib/text-metrics.mjs'),{font}=await resolveFont('Arial');
+  const words='crew tide pier '.repeat(12).trim(),lines=(text,width,extra)=>measureText(text,{font,fontSize:20,width,height:1e4,...extra}).lines;
+  if(font){
+    for(let width=120;width<400;width+=20)assert.equal(lines(`• ${words}`,width,{bullets:true}),lines(words,width-bulletHang(20)),`at ${width}`);
+    assert.equal(lines(`- ${words}`,200,{bullets:true}),lines(`- ${words}`,200));
+  }
+  const height=async text=>byId((await compileComposition(deck({type:'stack',direction:'row',children:[{type:'stack',direction:'column',children:[{type:'text',id:'list_text',text},{type:'spacer'}]},{type:'spacer',weight:3}]}),brand())).scene,'list_text').height;
+  assert.ok(await height('• one two three four five six seven')>=await height('one two three four five six seven'));
 });

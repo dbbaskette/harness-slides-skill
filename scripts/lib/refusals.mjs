@@ -1,6 +1,7 @@
 // Refusals a caller can act on without reading stderr: one shape for design and compose, and later assets.
 // Errors keep their human message; a code and the slide, asset or provider they concern travel with them.
 export const refuse=(message,problem)=>Object.assign(new Error(message),{problem});
+export const notABuild=(dir,name)=>refuse(`${dir} is not a compiled composition: ${name} is missing. Compile it with compose compile --output`,{code:'input-missing'});
 export const refuseAll=(message,problems)=>Object.assign(new Error(message),{problems});
 // [recoverable, next]. Recoverable means the caller can fix its input or setup and retry with saved work and approvals intact.
 const codes={
@@ -24,6 +25,8 @@ const codes={
   'asset-missing':[true,'Restore the file or correct its path, then compile again'],
   'asset-file-missing':[true,'Restore the file at its recorded path, or record the asset again with assets add-supplied'],
   'asset-hash-changed':[true,'Look at the changed file; if it is right, record it again (assets add-supplied, assets icon --brand or images generate), then retry'],
+  'project-busy':[true,'Retry when the other command ends'],
+  'project-edited':[true,'Start from the newest version\'s composition.json, or add --replace-edits to replace the edits made there'],
   'asset-conflict':[true,'Choose a new asset ID with --id, or record the same file and kind again'],
   'assets-busy':[true,'Retry when the other asset command ends. If none is running, remove .harness-slides/assets.lock and retry'],
   'provider-missing':[true,'Set up the provider named in provider (images status says what is missing), or record a supplied image with assets add-supplied'],

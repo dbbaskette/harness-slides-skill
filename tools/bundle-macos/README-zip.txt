@@ -20,7 +20,7 @@ Install
   3. At the end your browser opens to sign in to Google, so Harness Slides can create Google
      Slides decks in your Drive. Use --skip-login to do that later.
   4. Start a new Claude Code session and type:  /harness-slides Create a deck from brief.md
-  5. Cheat sheet: "Harness Slides Cheat Sheet.pdf" in this folder, also installed at
+  5. Cheat sheet: installed at
      ~/Library/Application Support/Harness Slides Bundle/Harness Slides Cheat Sheet.pdf
      (open it with:  open ~/Library/"Application Support/Harness Slides Bundle/Harness Slides Cheat Sheet.pdf")
 
@@ -31,8 +31,9 @@ Branding (Harness Brand): name the brand in the request. Installed brands:
   /true-source-brand <Google Slides or Docs URL>
       restyle an existing deck or Doc as a new branded copy, keeping the content
       (/broadcom-brand and /tanzu-brand work the same way)
+  /broadcom-brand Format paper.docx as a technical white paper
   /tanzu-brand Put brief.docx into the solution-brief template
-      a Google Doc or .docx into a brand document template
+      a Google Doc, .docx or .md file into a brand document template
       (solution-brief, white-paper-tech, white-paper-tech-photo)
   /harness-brand Audit deck.pptx against the TrueSource brand
       check a finished PowerPoint deck against the brand
@@ -41,15 +42,15 @@ Branding (Harness Brand): name the brand in the request. Installed brands:
 What install.sh changes
   - Copies the bundle to ~/Library/Application Support/Harness Slides Bundle
   - Replaces an earlier Harness Slides install (from the repository installer): moves its
-    ~/Library/Application Support/Harness Slides folder and its harness-slides skill links
-    (in ~/.claude, ~/.agents, ~/.cursor and ~/.codex) to the Trash. Your decks, previews and
-    Google sign-in are kept.
+    ~/Library/Application Support/Harness Slides folder to the Trash and points its skill links
+    (in ~/.claude, ~/.agents, ~/.cursor and ~/.codex) at this bundle. A harness-slides folder
+    there is moved aside and kept. Your decks, previews and Google sign-in are kept.
   - Links it into Claude Code as ~/.claude/skills/harness-slides (asks first if some other
     harness-slides skill is there; never deletes that one)
   - Installs Harness Brand with its own installer at ~/Library/Application Support/Harness Brand,
     links it and the brand shortcuts into ~/.claude/skills (and ~/.codex/skills), and records
     the bundled brands folder in ~/.config/harness-brand/data. It asks first if you already
-    have Harness Brand or another brands folder.
+    have Harness Brand or another brands folder, or a newer Harness Brand than this one.
   - Removes macOS's download quarantine flag from that installed bundle folder only, so the
     bundled tools can run
   - Nothing else: no shell startup files, no system settings
@@ -65,7 +66,9 @@ Upgrade: run install.sh from a newer bundle. It replaces the installed one witho
 what the bundle itself installed, and keeps the record of what was there before the first install.
 Over 1.7.0 or later it copies only the parts that changed (Node, Python, Google Cloud CLI, Poppler,
 the skill, Harness Brand, the brands, ...) and reuses the rest; it lists which, and if anything fails
-part way the earlier install is put back as it was.
+part way the earlier install is put back as it was. Brands you added stay.
+Files you made are never deleted: what you added to or changed in the bundle's brands is moved to
+"Harness Slides kept files" in your home folder, on an upgrade and on uninstall, and listed at the end.
 Remove: ./uninstall.sh (in this folder). It removes what install.sh set up and puts back what it
 replaced: earlier skill links, a Harness Brand you had installed, its brands-folder setting. Add
 --restore-previous to also put back a harness-slides skill folder the install had moved aside.

@@ -1,0 +1,127 @@
+INSTALLING HARNESS SLIDES @VERSION@ ON YOUR MAC
+================================================
+
+YOU NEED
+- A Mac with Apple Silicon (M1 or later) running macOS 15 (Sequoia) or later
+- Claude Code, installed and signed in
+- Your company Google account
+Nothing else. Node, Python, the Google Cloud CLI and the other tools are all in the zip.
+
+INTERNAL USE ONLY: this zip contains internal company brand assets. Do not share it,
+or anything in it, outside the company.
+
+
+1. DOWNLOAD
+   Download the zip (about @SIZE_MB@ MB):
+   @LINK@
+
+   Save it to your Downloads folder. Use your Mac's own disk, not a shared, network
+   or VM folder.
+
+   To check that the download is complete, open Terminal and run:
+
+     shasum -a 256 ~/Downloads/@FOLDER@.zip
+
+   It should print this number before the file name:
+
+     @SHA256@
+
+
+2. UNZIP
+   In Finder, double-click @FOLDER@.zip in Downloads.
+   This creates a folder called @FOLDER@.
+
+
+3. RUN THE INSTALLER
+   Open Terminal (Applications > Utilities > Terminal) and run these two commands:
+
+     cd ~/Downloads/@FOLDER@
+     ./install.sh
+
+   If macOS refuses to run it, use this instead:  bash install.sh
+
+   The installer may ask you some questions:
+   - "Install LibreOffice (~300 MB download) for local previews?"
+     Press Enter for yes. This is optional: it lets PowerPoint decks preview
+     on your Mac without Google.
+   - "Replace it?" or "Go ahead?"
+     These only appear if you already have Harness Slides, Harness Brand or a
+     brands folder set up. Type y to use this version.
+
+   Already have an earlier Harness Slides? Run this installer the same way. It replaces
+   only the parts that changed and keeps everything else, including your sign-in. Files
+   you added to or changed in its brands are moved to "Harness Slides kept files" in your
+   home folder.
+
+
+4. SIGN IN TO GOOGLE
+   At the end of the install, your browser opens.
+   - Sign in with your company Google account.
+   - Allow the access it asks for. This lets Harness Slides create Google Slides
+     decks in your Drive.
+   - Go back to Terminal. It should say:
+     "Harness Slides @VERSION@ is installed for Claude Code"
+
+
+5. START USING IT
+   Start a NEW Claude Code session. Skills load when a session starts. For example:
+
+     mkdir -p ~/Decks && cd ~/Decks && claude
+
+   Then ask for a deck:
+
+     /harness-slides Create a Google Slides deck from notes.md for a 20-minute customer briefing
+
+   Claude drafts the story for you to approve, shows sample looks to choose from,
+   builds the deck and reviews every slide. You get a link to the deck in your
+   Google Drive.
+
+   For a branded deck, name the brand. Installed brands:
+   @BRAND_NAMES@.
+
+     /harness-slides Create a TrueSource-branded Google Slides deck from notes.md
+
+   To restyle an existing Google Slides deck or Doc as a branded copy, give its URL.
+   Your original is not changed.
+
+     /true-source-brand <Google Slides or Docs URL>
+
+   /tanzu-brand and /broadcom-brand work the same way.
+
+   CHEAT SHEET: to open the installed copy, run:
+
+     open ~/Library/"Application Support/Harness Slides Bundle/Harness Slides Cheat Sheet.pdf"
+
+
+IF SOMETHING GOES WRONG
+- The install failed
+  It ends with a short summary of what went wrong and the name of a log file,
+  and copies the log's location to your clipboard. Send that log file to the
+  person who gave you Harness Slides. Logs are kept in:
+    ~/Library/Logs/Harness Slides
+
+- It installed, but something doesn't work
+  In the unzipped folder, run:
+    ./install.sh --diagnose
+  It changes nothing. It writes a report in the same Logs folder; send that file.
+  The logs never contain Google tokens, passwords or your account name.
+
+- "Not enough free space"
+  Empty the Trash or delete files you no longer need, and run ./install.sh again.
+
+- "Could not copy the bundle"
+  The disk is full, or the folder is on a shared or network drive. Move the zip to Downloads, unzip it
+  there and run ./install.sh again.
+
+- Google sign-in expired, or you used the wrong account. Run:
+    "$HOME/Library/Application Support/Harness Slides Bundle/bin/gcloud" auth login --enable-gdrive-access --force
+
+- Skills don't show up in Claude Code
+  Start a new Claude Code session.
+
+- Upgrade
+  Unzip a newer bundle and run its ./install.sh. Your decks and sign-in stay.
+
+- Remove
+  Run ./uninstall.sh in the unzipped folder. Brands and files you added are moved to
+  "Harness Slides kept files" in your home folder.

@@ -1,6 +1,10 @@
 # Verification
 
-## Current development verification — 0.16.0, 21 October 2026
+Historical records for the revisions they name, newest first. This page stops at
+0.16.0. For later versions see the GitHub Actions run of the commit you use and
+the [release notes](releases.md).
+
+## Development verification — 0.16.0, 21 October 2026
 
 The visual vocabulary change (tint cards, node states, dashed edges, attached
 text endpoints, supporting colors, split-point and provenance audits, refusal

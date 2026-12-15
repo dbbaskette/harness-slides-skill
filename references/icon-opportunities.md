@@ -40,14 +40,3 @@ Render the affected slides and inspect glyph clarity, contrast, spacing, reading
 order, and repeated concepts. Verify existing text/data/notes/links are retained
 and review the destination-native rendering after conversion. Record any icon
 that remains rasterized or whose provenance could not be verified.
-
-## Scenario checks
-
-- Four labeled process stages: choose distinct approved concepts, keep the step
-  numbers and wording, and use consistent treatment without changing the flow.
-- A dense numeric comparison: retain readable table rows; add no icons merely to
-  fill space or decorate column headers.
-- A product logo beside a capability: preserve the logo; it is not a candidate
-  for a generic catalog replacement.
-- No approved symbol for an unfamiliar concept: retain the explicit text, rather
-  than inventing a metaphor or a new brand icon.

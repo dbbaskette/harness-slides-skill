@@ -69,6 +69,15 @@ test('Harness Brand 1.5.2 skill files: the shortcut interpreter is kept and the 
   assert.equal((await read(root, 'references/document-templates.md')).split(`${python} scripts/brand.py`).length, 3);
 });
 
+test('a Harness Brand whose guides run the worker through harness-brand.mjs needs no python3 command in them', async t => {
+  const { root } = await release(t, '1.5.2'), run = 'node scripts/harness-brand.mjs rebrand run SOURCE --brand ID';
+  await writeFile(join(root, 'references', 'rebranding.md'), `\`\`\`sh\n${run} --review\n\`\`\`\n`);
+  await writeFile(join(root, 'references', 'document-templates.md'), `\`\`\`sh\n${run} --document white-paper-tech\n\`\`\`\n\nFrom a shortcut, use the \`scripts/brand.py\` command in its \`SKILL.md\`.\n`);
+  await rewrite(root);
+  for (const name of ['rebranding.md', 'document-templates.md']) assert.ok((await read(root, `references/${name}`)).includes(`\n${node} scripts/harness-brand.mjs rebrand run SOURCE`), name);
+  assert.match((await rewrite(root)).stdout, /already done/);
+});
+
 test('a Harness Brand release that words a command differently stops the install, naming the file, and changes nothing', async t => {
   const { root } = await release(t, '1.5.1');
   await writeFile(join(root, 'references', 'slide-review.md'), 'harness-brand presentation --brand B\n');

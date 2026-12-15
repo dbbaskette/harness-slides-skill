@@ -12,7 +12,10 @@ const slidesType = 'application/vnd.google-apps.presentation';
 const idPattern = /^[A-Za-z0-9_-]+$/;
 
 export async function printAccessToken(run = exec) {
-  const { stdout } = await run('gcloud', ['auth', 'print-access-token'], { timeout: 30_000 });
+  const { stdout } = await run('gcloud', ['auth', 'print-access-token'], { timeout: 30_000 }).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    throw new Error('The Google Cloud CLI (gcloud) was not found, and Google Drive needs it. Install it and run gcloud auth login --enable-gdrive-access --force, or render on this computer with --renderer local.');
+  });
   const token = stdout.trim();
   if (!token) throw new Error('gcloud returned no access token. Run gcloud auth login --enable-gdrive-access --force.');
   return token;

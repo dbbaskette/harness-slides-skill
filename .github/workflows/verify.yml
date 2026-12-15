@@ -40,8 +40,22 @@ jobs:
       - run: npm run test:setup
       - run: npx playwright install --with-deps chromium
       - run: npm run test:native
+      # The core job has no Arial, so only here are words measured in the real font on Linux.
+      - run: node --test tests/compose.test.mjs tests/code-spans.test.mjs
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: native-diagnostics
           path: results/
+  # The macOS zip's installer, upgrade and uninstall against a stand-in bundle: no downloads, secrets or brand assets.
+  macos-bundle:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '26'
+      - run: node --test tests/bundle-install.test.mjs tests/bundle-release.test.mjs tests/bundle-rewrite.test.mjs tests/install-log.test.mjs
+        env:
+          HARNESS_BUNDLE_TESTS: '1'

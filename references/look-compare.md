@@ -21,5 +21,4 @@ color-role choice remains open and no brand add-on supplies directions.
 node scripts/harness-slides.mjs compose sheet --image A/slide-01.png --image B/slide-01.png --image C/slide-01.png --output looks.png
 ```
 
-Keep the returned preview ID for each look. Drive previews preserve prior files;
-a later call validates the ownership/version receipt and returns a fresh ID.
+Compare the saved PNGs. Drive links may be reused by a later preview.

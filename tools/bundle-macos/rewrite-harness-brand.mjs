@@ -4,15 +4,12 @@
 // Line Tools. Changes the installed release behind <Harness Brand>/current only, and stops with an error naming the file
 // when an expected command is missing, so a Harness Brand release that words them differently is caught at install.
 //
-// With --backup DIR, each file's text before the change is kept in DIR (and DIR/files.txt lists the release folder and
-// the files), so --uninstall can put a Harness Brand that was installed before the bundle back as it was.
-//
-//   node rewrite-harness-brand.mjs --bundle DIR --harness-brand <shared>/current --shortcuts a-brand,b-brand [--backup DIR]
-import { readFileSync, writeFileSync, realpathSync, existsSync, mkdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+//   node rewrite-harness-brand.mjs --bundle DIR --harness-brand <shared>/current --shortcuts a-brand,b-brand
+import { readFileSync, writeFileSync, realpathSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
-const { values } = parseArgs({ options: { bundle: { type: 'string' }, 'harness-brand': { type: 'string' }, shortcuts: { type: 'string', default: '' }, backup: { type: 'string' } } });
+const { values } = parseArgs({ options: { bundle: { type: 'string' }, 'harness-brand': { type: 'string' }, shortcuts: { type: 'string', default: '' } } });
 if (!values.bundle || !values['harness-brand']) { console.error('Give --bundle DIR and --harness-brand DIR.'); process.exit(2); }
 const bundle = values.bundle, root = realpathSync(values['harness-brand']);
 const node = `"${bundle}/bin/node"`, python = `"${bundle}/bin/python3"`, gcloud = `"${bundle}/bin/gcloud"`;
@@ -24,17 +21,19 @@ const nodeNamed = [/(?<![\w/".-])node <Harness Brand>\/scripts\/harness-brand\.m
 // Harness Brand 1.5.2 and later already write the shortcut's commands with the rebranding runtime's own interpreter,
 // "<Harness Brand>/rebrand/.venv/bin/python3" scripts/brand.py, which runs without python3 on PATH: that counts as done.
 const pythonShortcut = [/(?<![\w/".-])python3 scripts\/brand\.py/g, `${python} scripts/brand.py`, `${python} scripts/brand.py`, /"[^"\n]*\/rebrand\/\.venv\/bin\/python3" scripts\/brand\.py/];
+// The guides ran the worker as python3 scripts/brand.py until 1.6.2, and since then through harness-brand.mjs: either will do.
+const eitherWay = [[...nodeHere, /python3"? scripts\/brand\.py/], [...pythonShortcut.slice(0, 3), /scripts\/harness-brand\.mjs rebrand run /]];
 const shortcuts = values.shortcuts.split(',').map(name => name.trim()).filter(Boolean);
 const files = [
   ['SKILL.md', [nodeHere], true],
-  ['references/rebranding.md', [nodeHere, pythonShortcut], false],
-  ['references/document-templates.md', [pythonShortcut], false],
+  ['references/rebranding.md', eitherWay, false],
+  ['references/document-templates.md', eitherWay, false],
   ['references/harness-slides.md', [nodeNamed], false],
   ['references/slide-review.md', [nodeNamed], false],
   ...shortcuts.map(name => [`brand-skills/${name}/SKILL.md`, [pythonShortcut], true]),
 ];
 
-const problems = [], changed = [], originals = new Map();
+const problems = [], changed = [];
 for (const [name, rules, withNote] of files) {
   const path = join(root, name);
   if (!existsSync(path)) { problems.push(`${name}: missing`); continue; }
@@ -52,16 +51,12 @@ for (const [name, rules, withNote] of files) {
     const at = heading.index + heading[0].length;
     text = `${text.slice(0, at)}\n\n${note}${text.slice(at)}`;
   }
-  if (text !== before) { originals.set(name, before); changed.push({ name, path, text }); }
+  if (text !== before) changed.push({ name, path, text });
 }
 if (problems.length) {
   console.error(`Harness Brand's skill files are not as this bundle expects (${root}):\n  ${problems.join('\n  ')}\nThe bundled tools are not named in them; rebuild the bundle for this Harness Brand release.`);
   process.exit(1);
 }
-// Only once every file is known to match: originals first, then the changes.
-if (values.backup) {
-  for (const [name, text] of originals) { mkdirSync(dirname(join(values.backup, name)), { recursive: true }); writeFileSync(join(values.backup, name), text); }
-  writeFileSync(join(values.backup, 'files.txt'), [root, ...originals.keys()].join('\n') + '\n');
-}
+// Only once every file is known to match.
 for (const { path, text } of changed) writeFileSync(path, text);
 console.log(`Pointed Harness Brand's commands at the bundled tools in ${changed.length ? changed.map(c => c.name).join(', ') : 'no file (already done)'}.`);

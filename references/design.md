@@ -22,16 +22,16 @@ each relation.
 
 Similar content may share a form. Different content gets its own decision;
 never carry a format over because the last slide used it, and never change one
-only for variety. This list is for deciding, not for filing: write down only
-what the chosen method asks for.
+only for variety. Before the first slide, decide the deck's focal color, neutral,
+color meanings and the furniture every slide carries.
 
 ## Defaults
 
 - Everything is neutral until it is colored for a reason. One focal color marks
   the point; any other color stands for one thing and keeps that meaning on
   every slide, with a label or other cue besides color.
-- One emphasis per slide, and one large element: a slide in one size has
-  nothing to look at first.
+- At most one emphasis per slide, none where it compares equals, and one large
+  element: a slide in one size has nothing to look at first.
 - A label sits inside what it names or right beside it, never in leftover
   space between two things.
 - White space frames the main element. A small diagram stranded in a corner
@@ -41,9 +41,6 @@ what the chosen method asks for.
   [recreating a source](recreate.md).
 - Diagrams and labels are native, editable objects. Chart data stays editable;
   label units, periods and sources, and start bars at zero.
-
-Decide the deck's look once, before the first slide: the focal color, the
-neutral, what each other color means, and which furniture every slide carries.
 
 ## Do not
 

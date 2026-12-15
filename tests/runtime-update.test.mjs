@@ -85,6 +85,21 @@ test('an update leaves exactly one version folder, repoints skill links from an 
   assert.deepEqual(await folders(shared),before);await rm(current,{recursive:true});await symlink(pointer,current);
 });
 
+test('an update whose packages cannot be installed leaves the version in use as it was',async t=>{
+  const {dir,home,shared,current}=await sandbox(t),first=await install({home,shared}),newer=await newerSource(dir),asked=[];
+  const pointer=await readlink(current),run=async(command,args,options)=>{asked.push(options.cwd);assert.equal(await readlink(current),pointer);throw Object.assign(new Error('Command failed: npm ci'),{code:1,stderr:'npm error network unreachable\n'});};
+  await assert.rejects(install({source:newer,home,shared,dependencies:true,run}),/99\.0\.0 was not installed.*exit code 1: npm error network unreachable.*unchanged/);
+  assert.equal(asked.length,1);assert.equal(await readlink(current),pointer);assert.deepEqual(await folders(shared),[first.versionId]);
+  assert.equal((await node(join(home,'.claude/skills/harness-slides/scripts/harness-slides.mjs'),'--version')).trim(),'Harness Slides '+pkg.version);
+  // The command itself exits 1. An npm that always fails stands in for the registry.
+  const bin=join(dir,'bin');await mkdir(bin);await writeFile(join(bin,'npm'),'#!/bin/sh\necho offline >&2\nexit 7\n',{mode:0o755});
+  const failed=await exec(process.execPath,[join(newer,'scripts/install.mjs'),'--home',home,'--shared',shared],{env:{...process.env,PATH:`${bin}:/usr/bin:/bin`}}).then(()=>null,error=>error);
+  assert.equal(failed?.code,1);assert.match(failed.stderr,/exit code 7: offline/);assert.deepEqual(await folders(shared),[first.versionId]);
+  // With its packages, the same update goes through.
+  const done=await install({source:newer,home,shared,dependencies:true,run:async(command,args,options)=>{await mkdir(join(options.cwd,'node_modules'));await writeFile(join(options.cwd,'node_modules','.package-lock.json'),'{}');}});
+  assert.equal(done.dependencies,'installed');assert.deepEqual(await folders(shared),[done.versionId]);
+});
+
 test('helpers run through the installed pointer and a skill link, and saved work survives the update behind them',async t=>{
   const {dir,home,shared,current}=await sandbox(t),first=await install({home,shared}),link=join(home,'.claude','skills','harness-slides');
   for(const base of [current,link]){

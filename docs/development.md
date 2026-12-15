@@ -52,6 +52,19 @@ runtime returned for the task; guidance snapshots contain instructions only.
 - [Runtime capabilities and integration contract](specs/2026-10-14-design-integration-contract.md)
 - [Architecture and provenance](archive/implementation-plan.md); older plans, research and reviews are in the [archive](archive/README.md)
 
+## Speed and token measurements
+
+Studio loads slide markup on demand. Search covers the whole deck, including
+slides whose thumbnails have yet to load. The CLI loads modules by command
+and reads version history concurrently. In a local test with 50 saved versions,
+median workspace status time was 4.0 ms in 1.7.1, against 25.5 ms in 1.7.0
+(11 runs after warmup, macOS, Node.js 22.23.1).
+
+The [context report](context-usage.md) counts **instructions only**: guidance,
+contracts and one sample `start` result. A real deck uses several times more,
+because compile, preview and critique output, your content, images and the
+conversation all add to it.
+
 ## Documentation and releases
 
 Keep the README focused on getting started. Put detailed workflow instructions

@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { writeFile, mkdir, rm, realpath } from 'node:fs/promises';
 import { join, resolve, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { json, saveJson } from './lib/common.mjs';
+import { json, saveJson, sandboxHint } from './lib/common.mjs';
 import { contract, coverage, sceneFindings } from './lib/scene.mjs';
 import { pptxTool } from './lib/presentation-tools.mjs';
 import { snapshotDeck, copyGoogleDeck, googleSession, compileGoogleScene, compileGoogleNotes, verifyGoogleSceneReadback, verifyGooglePreservation } from './lib/google-slides.mjs';
@@ -22,7 +22,8 @@ const usage=`  --version | version
   outline contract [--brand brand-contract.json] | check --file outline.json [--brand brand-contract.json]
   outline draft --file outline.json [--brand brand-contract.json] --output draft.html
   outline start --file outline.json [--brand brand-contract.json] --output NEW_DIR
-  compose contract [--brand brand-contract.json] | compile --file composition.json [--brand brand-contract.json] [--fonts fonts.json] [--design-project DIR [--section]] [--asset-project DIR] [--project ROOT] [--outline outline.json] [--output NEW_DIR]   (no --output: check only)
+  compose contract [--brand brand-contract.json] | compile --file composition.json [--brand brand-contract.json] [--fonts fonts.json] [--design-project DIR [--section]] [--asset-project DIR] [--project ROOT [--replace-edits]] [--outline outline.json] [--output NEW_DIR]   (no --output: check only)
+    (--project refuses a source that lacks edits or a restore made since the last compile; --replace-edits compiles it anyway)
   compose layouts [--brand brand-contract.json]
   compose merge --file parts.json --output NEW_composition.json
   compose critique --file PREVIEW_DIR --assessment critique.json
@@ -61,7 +62,7 @@ const usage=`  --version | version
   review --output DIR --assessment critique.json --revision HASH
   review --file deck.pptx --output DIR --review-context context.json   (opt-in verified draft inspection reuse; final readiness still needs consistency)
   review --output DIR --finalize --revision HASH --note TEXT   (inspect the exact whole deck after pending slides)
-  review --output DIR --mark 1,2 --revision HASH --note TEXT [--status reviewed|unresolved]
+  review --output DIR --mark 1-6,9 --revision HASH --note TEXT [--status reviewed|unresolved]
     (review takes --json: a refusal is printed as JSON on stdout, exit 1)
   icons copy --plan icon-copy.json
   images status|check [--provider gemini-api|gemini-web]   (default gemini-api: paid, needs GEMINI_API_KEY)
@@ -126,7 +127,7 @@ export async function main(argv=process.argv.slice(2)) {
   if(argv.length===1&&argv[0]==='--version'){console.log(`Harness Slides ${(await runtimeVersion()).runtimeVersion}`);return;}
   const {values:v,positionals:p}=parseArgs({args:argv,allowPositionals:true,options:Object.fromEntries([
     'review-context','brand','file','after','allow','plan','output','project','format','template','source','required','expected','note','version','slide','object','previews','mark','revision','status','port','file-id','folder-id','name','home','shared','query','id','limit','soffice','pdftoppm','pdfinfo','prompt-file','model','fonts','design-report','assessment','design-project','native-snapshot','decisions','quality-report'
-  ,'compiled','renderer','provider','style','aspect','size','api','mode','alt','restrictions','kind','asset-project','outline','pool-size'].map(k=>[k,{type:'string'}]).concat([['reference',{type:'string',multiple:true}],['companion',{type:'string',multiple:true}],['image',{type:'string',multiple:true}]],['finalize','help','json','dry-run','refresh','google-check','local-images','section','packets','accept-findings','new-preview-file'].map(k=>[k,{type:'boolean'}])))});
+  ,'compiled','renderer','provider','style','aspect','size','api','mode','alt','restrictions','kind','asset-project','outline','pool-size'].map(k=>[k,{type:'string'}]).concat([['reference',{type:'string',multiple:true}],['companion',{type:'string',multiple:true}],['image',{type:'string',multiple:true}]],['finalize','help','json','dry-run','refresh','google-check','local-images','section','packets','accept-findings','new-preview-file','replace-edits'].map(k=>[k,{type:'boolean'}])))});
   const [command,action]=p;
   if(!(v.json&&(['design','assets','images','review'].includes(command)||command==='compose'&&['compile','preview'].includes(action))))return run(v,p);
   // A caller that asked for JSON reads a refusal from stdout instead of parsing stderr.
@@ -135,9 +136,17 @@ export async function main(argv=process.argv.slice(2)) {
     console.log(JSON.stringify(refusal(error,revision)));process.exitCode=1;
   }
 }
+// "1-6,9": slide numbers and ranges of them.
+export function slideNumbers(text) {
+  return text.split(',').flatMap(part=>{
+    const [,first,last=first]=part.trim().match(/^(\d{1,3})(?:-(\d{1,3}))?$/)??[],count=last-first+1;
+    if(!(count>0))throw refuse(`--mark takes slide numbers and ranges, such as 1-6,9 (got "${part.trim()}")`,{code:'input-invalid'});
+    return Array.from({length:count},(_,i)=>Number(first)+i);
+  });
+}
 const seeHelp='See: node scripts/harness-slides.mjs --help';
 // Flags each action reads unconditionally; without one the action cannot run.
-const required={workspace:{init:['project','file'],save:['project','file','expected'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project'],critique:['project','assessment'],apply:['project']},design:{propose:['project','file'],status:['project'],check:['project'],respond:['project','file'],present:['project']},studio:['project'],pptx:{inspect:['file'],patch:['file','plan'],compare:['file','after'],align:['file'],changes:['file','after'],render:['file'],compose:['plan']},template:{inspect:['file','output'],choose:['file']},scene:{validate:['file']},deck:{inspect:['file'],compile:['file']},delivery:{inspect:['file']},icons:{copy:['plan']},google:{compile:['file','template','output'],notes:['file','template','output'],verify:['file','template']}};
+const required={workspace:{init:['project','file'],save:['project','file','expected'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project'],critique:['project','assessment'],apply:['project']},design:{propose:['project','file'],status:['project'],check:['project'],respond:['project','file'],present:['project']},studio:['project'],pptx:{inspect:['file'],patch:['file','plan','output'],compare:['file','after'],align:['file'],changes:['file','after'],render:['file','output'],compose:['plan','output']},template:{inspect:['file','output'],choose:['file']},scene:{validate:['file']},deck:{inspect:['file'],compile:['file']},delivery:{inspect:['file']},icons:{copy:['plan']},google:{compile:['file','template','output'],notes:['file','template','output'],verify:['file','template']}};
 const placeholder={project:'DIR',expected:'DIGEST',version:'v000001',slide:'ID',output:'PATH'};
 const commandFlags={
   version:[],
@@ -152,7 +161,7 @@ const commandFlags={
     draft:['file','brand','output','fonts'],
     start:['file','brand','output','fonts']},
   compose:{contract:['brand','fonts'],
-    compile:['file','brand','output','fonts','design-project','asset-project','section','json','project','outline'],
+    compile:['file','brand','output','fonts','design-project','asset-project','section','json','project','outline','replace-edits'],
     layouts:['brand'],
     merge:['file','output'],
     critique:['file','assessment'],
@@ -237,7 +246,7 @@ async function run(v,p) {
   else if(command==='design'){result=action==='propose'?await proposeDesign({project:v.project,plan:await json(v.file),expected:v.expected,mode:v.mode,brand:v.brand}):action==='respond'?await respondDesign({project:v.project,reply:await json(v.file)}):action==='check'?{...await getApprovedDesign(v.project),buildAllowed:true}:action==='present'?await presentDesign({project:v.project,review:v.output,revision:v.revision,acceptFindings:v['accept-findings']}):await designStatus(v.project);}
   else if(command==='delivery'){const {inspectDelivery}=await import('./lib/delivery.mjs');result=await inspectDelivery({scene:await json(v.file),format:v.format,companions:v.companion??[]});}
   else if(command==='outline'){const m=await import('./lib/outline.mjs');result=action==='check'?await m.checkOutlineFile(v):action==='draft'?await m.draftOutlineFile(v):await m.startOutlineFile(v);}
-  else if(command==='compose'){const m=await import('./lib/compose-file.mjs');result=action==='layouts'?await (await import('./lib/pptx-native.mjs')).templateLayouts(v.brand?await json(v.brand):await (await import('./lib/brand-contract.mjs')).neutralBrandContract()):action==='merge'?await m.mergeCompositionFiles(v):action==='render'?await m.renderCompositionDir(v):action==='critique'?await (await import('./lib/compose-preview.mjs')).recordCritique(v):action==='sheet'?await (await import('./lib/contact-sheet.mjs')).sheetFiles(v):action==='preview'?await (await import('./lib/compose-preview.mjs')).previewComposition(v):await m.compileCompositionFile(v);}
+  else if(command==='compose'){const m=await import('./lib/compose-file.mjs');result=action==='layouts'?await (await import('./lib/pptx-native.mjs')).templateLayouts(v.brand?await json(v.brand):await (await import('./lib/brand-contract.mjs')).neutralBrandContract()):action==='merge'?await m.mergeCompositionFiles(v):action==='render'?await m.renderCompositionDir(v):action==='critique'?await (await import('./lib/compose-preview.mjs')).recordCritique(v):action==='sheet'?await (await import('./lib/contact-sheet.mjs')).sheetFiles(v):action==='preview'?await import('./lib/compose-preview.mjs').then(async p=>p.previewSummary(await p.previewComposition(v))):await m.compileCompositionFile(v);}
   else if(command==='deck'){const {componentContract,inspectDeckPlan,compileDeckFile}=await import('./lib/deck-plan.mjs');result=action==='contract'?componentContract(v.id):action==='inspect'?inspectDeckPlan(await json(v.file)):await compileDeckFile(v);}
   else if(command==='setup'||command==='images') { if(action==='generate'&&v['design-project']){const approved=await getApprovedDesign(v['design-project']);if(!v.slide||!approved.plan.slides.some(s=>s.id===v.slide&&s.intent.visual.family==='generated-art'))throw new Error('Generate only the selected approved slide artwork');}const { images }=await import('./lib/images.mjs');try{result=await images(command==='setup'?'setup':action,{project:v.project,id:v.id,promptFile:v['prompt-file'],output:v.output,references:v.reference,model:v.model,provider:v.provider,style:v.style,aspect:v.aspect,size:v.size,api:v.api,alt:v.alt,slide:v.slide});}catch(error){if(error.name==='ImagesError'&&!error.problem)error.problem=imageProblem(error,{provider:v.provider??'gemini-api',asset:v.id??null,slide:v.slide??null});throw error;} }
   else if(command==='assets'){const m=await import('./lib/assets.mjs');result=action==='add-supplied'?await m.addSupplied({...v,file:subject}):action==='icon'?await m.recordIcon({...v,icon:subject}):action==='status'?await m.assetStatus(v):await m.checkAssets(v);}
@@ -259,10 +268,20 @@ async function run(v,p) {
     else throw new Error('Unknown workspace action');
   } else if(command==='studio') {
     const { startStudio } = await import('./lib/studio.mjs');
-    const studio=await startStudio({root:v.project,port:v.port?Number(v.port):0});console.log(`Harness Slides Studio: ${studio.url}\nPress Ctrl-C to stop.`);for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>studio.close().then(()=>process.exit()));return;
+    const studio=await startStudio({root:v.project,port:v.port?Number(v.port):0}).catch(error=>{
+      if(error.syscall!=='listen')throw error;
+      throw refuse(error.code==='EADDRINUSE'?`The studio could not start: port ${v.port} is in use. Choose another --port, or leave it out`:`The studio could not open a local port (${error.message}). ${sandboxHint('opening a local port')}`,{code:'unclassified'});
+    });console.log(`Harness Slides Studio: ${studio.url}\nPress Ctrl-C to stop.`);for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>studio.close().then(()=>process.exit()));return;
   } else if(command==='pptx') {
     const { renderPptxScene, composePptx } = await import('./lib/pptx-render.mjs');
-    if(action==='inspect'){const deck=await pptxTool('inspect',[v.file]);if(v.json)result=deck;else{const slides=v.slide?deck.slides.filter(s=>s.number===Number(v.slide)):deck.slides;result={sha256:deck.sha256,size:deck.size,slides:slides.map(s=>({number:s.number,id:s.id,title:s.title,objects:s.objects.filter(o=>!v.object||o.id===v.object).map(({id,name,type,text,box,contentHash})=>({id,name,type,text,box,contentHash}))}))};}}
+    if(action==='inspect'){const deck=await pptxTool('inspect',[v.file]);
+      // --slide and --object narrow both forms; --json keeps every field, the short form what a patch needs.
+      const slides=deck.slides.filter(s=>!v.slide||s.number===Number(v.slide)).map(s=>v.object?{...s,objects:s.objects.filter(o=>o.id===v.object)}:s);
+      if(v.slide&&!slides.length)throw new Error(`No slide ${v.slide}; the deck has ${deck.slides.length}`);
+      if(v.object&&!slides.some(s=>s.objects.length))throw new Error(`No object ${v.object}${v.slide?` on slide ${v.slide}`:''}; inspect without --object to list them`);
+      // An object with several text runs is patched run by run, each named by its place in this list, from 0.
+      const runs=o=>o.runs.length>1?{runs:o.runs}:{};
+      result=v.json?{...deck,slides}:{sha256:deck.sha256,size:deck.size,slides:slides.map(s=>({number:s.number,id:s.id,title:s.title,objects:s.objects.map(({id,name,type,text,box,contentHash,...o})=>({id,name,type,text,box,contentHash,...runs(o)}))}))};}
     else if(action==='patch')result=await pptxTool('patch',[v.file,v.plan,v.output]);
     else if(action==='compare')result=await pptxTool('compare',[v.file,v.after,...(v.allow?[v.allow]:[])]);
     else if(action==='align')result=await pptxTool('align',[v.file,JSON.stringify({output:v.output,slide:v.slide})]);
@@ -288,7 +307,7 @@ async function run(v,p) {
     if(action==='check')result=await checkDriveAccess();else if(action==='export')result=await exportDeck({fileId:v['file-id'],output:v.output});else if(action==='import')result=await importDeck({file:v.file,name:v.name,folderId:v['folder-id']});else if(action==='pool')result=await (await import('./lib/preview-pool.mjs')).poolStatus();else throw new Error('Unknown Drive action');
   } else if(command==='review') {
     const { prepareReview, finalizeReview, markReview, assessReview, inspectReview, reviewPackets } = await import('./lib/slide-review.mjs');
-    result=v.finalize?await finalizeReview({output:v.output,revision:v.revision,note:v.note}):v.mark?await markReview({output:v.output,revision:v.revision,numbers:v.mark.split(',').map(Number),note:v.note,status:v.status}):v.assessment?await assessReview({output:v.output,revision:v.revision,assessment:await json(v.assessment)}):v.slide?await inspectReview({output:v.output,slide:v.slide}):v.packets?await reviewPackets({output:v.output}):await prepareReview({reviewContextFile:v['review-context'],renderer:v.renderer,fileId:v['file-id'],newPreviewFile:v['new-preview-file'],poolSize:v['pool-size'],designProject:v['design-project'],nativeSnapshot:v['native-snapshot'],decisions:v.decisions,qualityReport:v['quality-report'],file:v.file,previews:v.previews,compiled:v.compiled,output:v.output,refresh:v.refresh,soffice:v.soffice,pdftoppm:v.pdftoppm,pdfinfo:v.pdfinfo});
+    result=v.finalize?await finalizeReview({output:v.output,revision:v.revision,note:v.note}):v.mark?await markReview({output:v.output,revision:v.revision,numbers:slideNumbers(v.mark),note:v.note,status:v.status}):v.assessment?await assessReview({output:v.output,revision:v.revision,assessment:await json(v.assessment)}):v.slide?await inspectReview({output:v.output,slide:v.slide}):v.packets?await reviewPackets({output:v.output}):await prepareReview({reviewContextFile:v['review-context'],renderer:v.renderer,fileId:v['file-id'],newPreviewFile:v['new-preview-file'],poolSize:v['pool-size'],designProject:v['design-project'],nativeSnapshot:v['native-snapshot'],decisions:v.decisions,qualityReport:v['quality-report'],file:v.file,previews:v.previews,compiled:v.compiled,output:v.output,refresh:v.refresh,soffice:v.soffice,pdftoppm:v.pdftoppm,pdfinfo:v.pdfinfo});
   }
   else if(command==='icons'&&action==='copy')result=await pptxTool('icon-copy',[JSON.stringify(await json(v.plan))]);
   else if(command==='install')result=await (await import('./install.mjs')).install({home:v.home,shared:v.shared,dryRun:v['dry-run'],dependencies:true});

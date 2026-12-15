@@ -1,8 +1,8 @@
 // Host-neutral checkpoints. Only actual human responses may populate production replies.
-import {mkdir,lstat,readFile,writeFile,rename,rm,open} from 'node:fs/promises';
+import {mkdir,lstat,readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {randomUUID} from 'node:crypto';
-import {digest,canonicalDigest,regularInside,recordedPath,recordedLocation} from './common.mjs';
+import {digest,canonicalDigest,regularInside,recordedPath,recordedLocation,withLock} from './common.mjs';
 import {validateSlideDecision} from './slide-decisions.mjs';
 import {refuse,refuseAll} from './refusals.mjs';
 const text=(v)=>typeof v==='string'&&v.trim()&&v.length<=20000;
@@ -54,8 +54,8 @@ async function directory(path){const s=await lstat(path);if(!s.isDirectory()||s.
 async function locked(project,action){
   project=resolve(project);await directory(project);
   for(const name of ['.harness-slides','.harness-slides/design']){const path=join(project,name);await mkdir(path,{recursive:true,mode:0o700});await directory(path);}
-  const dir=join(project,'.harness-slides/design'),lock=await open(join(dir,'.lock'),'wx',0o600);
-  try{return await action(project,dir);}finally{await lock.close();await rm(join(dir,'.lock'));}
+  const dir=join(project,'.harness-slides/design');
+  return withLock(join(dir,'.lock'),()=>action(project,dir),{busy:'Another design command is running in this project',code:'design-busy'});
 }
 async function readSession(project){
   const value=JSON.parse(await readFile(await regularInside(project,recordPath),'utf8'));
@@ -127,7 +127,7 @@ export async function proposeDesign({project,plan,expected,mode,brand}){
   }
   return locked(project,async(root,dir)=>{
     let old;try{old=await readSession(root);}catch(e){if(e.code!=='ENOENT')throw e;}
-    if(old&&expected!==old.revision)throw new Error('Design revision changed; use the current expected revision');
+    if(old&&expected!==old.revision)throw new Error(`Design revision changed; use the current expected revision (--expected ${old.revision})`);
     if(!old&&expected)throw new Error('No existing design revision');
     // The same content sent back in another key order is unchanged: it keeps the stored plan and its revision.
     if(old&&canonicalDigest(old.plan)===canonicalDigest(plan))plan=old.plan;

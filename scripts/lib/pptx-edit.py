@@ -17,6 +17,37 @@ spec.loader.exec_module(tools)
 NS, EMU = tools.NS, tools.EMU
 
 
+A = '{' + NS['a'] + '}'
+
+
+def split_lines(value):
+    return re.split(r'\r\n|[\r\n\v]', value)
+
+
+def op_runs(op):
+    return op.get('runs', [{'index': 0, 'text': op['text']}] if 'text' in op else [])
+
+
+def break_run(shape, text, value):
+    """What a run becomes when its new text has line breaks: one run per line, in the same style, with a:br between them."""
+    parents = {child: parent for parent in shape.iter() for child in parent}
+    run = parents[text]
+    if run.tag != A + 'r':
+        raise ValueError('This text is a field, such as a slide number or date; it holds one line')
+    holder, (first, *rest) = parents[run], split_lines(value)
+    text.text, at, after, run.tail = first, list(holder).index(run) + 1, run.tail, None
+    for line in rest:
+        mark, following = E.Element(A + 'br'), copy.deepcopy(run)
+        props = run.find(A + 'rPr')
+        if props is not None:
+            mark.append(copy.deepcopy(props))
+        mark.tail, following.tail, following.find(A + 't').text = None, None, line
+        holder.insert(at, mark)
+        holder.insert(at + 1, following)
+        at += 2
+    list(holder)[at - 1].tail = after
+
+
 def rewrite_slide(data, operations):
     """Replace scoped XML text/attributes without reserializing namespaces or runs."""
     data.decode('utf-8')  # Reject unsupported encodings before publishing output.
@@ -35,19 +66,25 @@ def rewrite_slide(data, operations):
         if match is None:
             raise ValueError('Invalid native XML tag')
         if len(stack) >= 2 and stack[-2] == 'spTree':
-            active = dict(id=None, texts=[], props=None)
+            active = dict(id=None, texts=[], props=None, run=None)
         if active is not None and local == 'cNvPr' and active['id'] is None:
             active['id'] = attrs.get('id')
             active['props'] = (index, match.end())
+        if active is not None and local == 'r':
+            active['run'] = dict(raw=data[index:match.end()], props=b'')
+        if active is not None and local == 'rPr' and stack[-2] == 'r':
+            active['run'].update(start=index, props=data[index:match.end()])
         if active is not None and local == 't':
             raw = data[index:match.end()]
-            span = dict(start=index, body=match.end(), end=None, empty=raw.rstrip().endswith(b'/>'), raw=raw)
+            span = dict(start=index, body=match.end(), end=None, empty=raw.rstrip().endswith(b'/>'), raw=raw, run=active['run'])
             active['texts'].append(span)
             spans.append(span)
 
     def end(name):
         nonlocal active
         local = name.rsplit('}', 1)[-1]
+        if active is not None and local == 'rPr' and stack[-2] == 'r' and not active['run']['props'].rstrip().endswith(b'/>'):
+            active['run']['props'] = data[active['run']['start']:tag_pattern.match(data, parser.CurrentByteIndex).end()]
         if local == 't' and spans:
             spans.pop()['end'] = parser.CurrentByteIndex
         if len(stack) >= 2 and stack[-2] == 'spTree' and active is not None:
@@ -61,10 +98,16 @@ def rewrite_slide(data, operations):
     changes = []
     for op in operations:
         shape = shapes[str(op['object'])]
-        runs = op.get('runs', [{'index': 0, 'text': op['text']}] if 'text' in op else [])
-        for run in runs:
+        for run in op_runs(op):
             span = shape['texts'][run['index']]
-            value = html.escape(run['text'], quote=False).encode('utf-8')
+            lines = [html.escape(line, quote=False).encode('utf-8') for line in split_lines(run['text'])]
+            value = lines[0]
+            if len(lines) > 1:
+                # A line break ends the run, writes a:br in the run's own style and opens the same run again.
+                text_, run_ = re.sub(rb'/\s*>$', b'>', span['raw']), span['run']
+                close = lambda tag: b'</' + re.match(rb'<([^\s/>]+)', tag)[1] + b'>'
+                mark = re.sub(rb'^<((?:[^\s:/>]+:)?)r\b.*$', rb'<\1br>', run_['raw'], flags=re.S)
+                value = (close(text_) + close(run_['raw']) + mark + run_['props'] + close(mark) + run_['raw'] + run_['props'] + text_).join(lines)
             if span['empty']:
                 prefix = re.match(rb'<([^\s/>]+)', span['raw'])[1]
                 replacement = re.sub(rb'/\s*>$', b'>', span['raw']) + value + b'</' + prefix + b'>'
@@ -188,7 +231,7 @@ def patch(source, request, output):
     pkg, data = tools.load(source)
     files = {name: pkg.zip.read(name) for name in pkg.names}
     pages = {s['id']: s for s in before['slides']}
-    allowed, roots, touched, part_ops = [], {}, set(), {}
+    allowed, roots, touched, part_ops, expected = [], {}, set(), {}, []
     for op in ops:
         slide = pages.get(str(op.get('slide')))
         if slide is None:
@@ -205,12 +248,20 @@ def patch(source, request, output):
         touched.add(key)
         if record['contentHash'] != op.get('expectedHash'):
             raise ValueError('Object changed since inspection')
-        fields = []
+        fields, broken = [], any(isinstance(run, dict) and isinstance(run.get('text'), str) and len(split_lines(run['text'])) > 1
+                                 for run in (op_runs(op) if isinstance(op.get('runs', []), list) else []))
+        if ('text' in op or 'runs' in op) and shape.find('.//a:t', NS) is None:
+            holder = shape.find('.//p:nvPr/p:ph', NS)
+            raise ValueError(f'Object {record["id"]} ({record["name"]}) holds no text to replace: '
+                             + (f'it is an empty {holder.get("type", "content")} placeholder. A patch keeps the runs a slide has and adds none; type the words in the editor, or put them in an object that already has text'
+                                if holder is not None else 'choose an object that already has text'))
         if 'text' in op:
             texts = shape.findall('.//a:t', NS)
             if len(texts) != 1 or not isinstance(op['text'], str):
-                raise ValueError('Whole-text patch requires one text run; use explicit run edits for rich text')
+                raise ValueError(f"Object {record['id']} ({record['name']}) on slide {slide['number']} has {len(texts)} text runs, and text replaces one: use runs, with the index of each run to change: " + json.dumps([{'index': i, 'text': t.text or ''} for i, t in enumerate(texts)], ensure_ascii=False))
             texts[0].text = op['text']
+            if broken:
+                break_run(shape, texts[0], op['text'])
             fields.append('text')
         if 'runs' in op:
             if 'text' in op or not isinstance(op['runs'], list) or not op['runs']:
@@ -223,7 +274,13 @@ def patch(source, request, output):
                     raise ValueError('Invalid run edit')
                 indices.add(i)
                 texts[i].text = run['text']
+                if len(split_lines(run['text'])) > 1:
+                    break_run(shape, texts[i], run['text'])
             fields.append('text')
+        if broken:
+            # New line breaks add runs. The result must be exactly the shape expected here, checked after the write.
+            fields.append('structure')
+            expected.append((slide['id'], record['id'], shape))
         props = shape.find('.//p:cNvPr', NS)
         for field, attr in [('alt', 'descr'), ('title', 'title')]:
             if field in op:
@@ -244,6 +301,10 @@ def patch(source, request, output):
         tools.write_new(candidate, files)
         after = inspect(candidate)
         report = compare(before, after, allowed)
+        for slide, ident, shape in expected:
+            made = next(o for s in after['slides'] if s['id'] == slide for o in s['objects'] if o['id'] == ident)
+            if made['contentHash'] != digest(shape):
+                raise ValueError(f'Object {ident} did not take the line breaks as expected; no output written')
         if not report['preserved']:
             raise ValueError('Preservation check failed: ' + json.dumps(report['failures']))
         with Path(output).open('xb') as stream:

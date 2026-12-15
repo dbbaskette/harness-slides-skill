@@ -17,12 +17,8 @@ Template manifests may specify `id`, `format`, `useWhen` terms, `priority`,
 wins. Ambiguous matches require a decision; previews do not establish authority.
 
 Harness Brand keeps private assets and thin adapters; it resolves this separately
-installed runtime. Start and resume check for updated guidance and return the
-runtime to use. Run executable commands from it and set `HARNESS_SLIDES_ROOT` to it for Brand
-adapters, and do not keep a runtime path from an earlier session.
-Instruction refresh never installs or executes repository scripts. The trusted
-standalone installer serves Codex, Claude Code and Cursor; runtime updates remain
-separate from guidance updates. No additional model or provider account is needed.
+installed runtime. Set `HARNESS_SLIDES_ROOT` to the runtime this session returned
+for Brand adapters.
 
 ## Resolved design and language handoff
 
@@ -32,9 +28,7 @@ native template authority; language contains organization naming rules separatel
 from the selected author's voice and its confirmed/provisional state. Unspecified
 company tone stays unspecified. A blog contract excludes slide geometry.
 
-Harness Brand holds four brands (Broadcom, Tanzu, VMware, TrueSource); its name
-selects none.
-It exposes `contract export --medium slides|blog --brand BRAND --output NEW_DIR`,
+Harness Brand exposes `contract export --medium slides|blog --brand BRAND --output NEW_DIR`,
 with optional variant, delivery and an explicitly selected portable voice
 profile (`id`, `guide`, `status:provisional|confirmed`, optional `revision`). This
 reuses canonical sources, not a second editable token set. `contract check --file`

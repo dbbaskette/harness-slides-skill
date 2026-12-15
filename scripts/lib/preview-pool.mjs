@@ -20,12 +20,13 @@
 // The machine-local state records the files, a generation per file and leases.
 // Leases are per computer: they keep previews on this computer off each other's
 // files; the lease stamp and modifiedTime checks catch another computer.
-import {readFile,writeFile,mkdir,rename,lstat,open,rm,link} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,rename,lstat} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {homedir,hostname} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {request,checkDriveAccess,multipartPptx,gcloudToken} from '../google-drive-deck.mjs';
 import {refuse} from './refusals.mjs';
+import {processAlive,withLock} from './common.mjs';
 
 export const poolFolderName='Harness Slides previews';
 export const poolFileName=slot=>`Harness Slides preview ${slot}`;
@@ -62,42 +63,19 @@ async function privateDir(dir){
   await mkdir(dir,{recursive:true,mode:0o700});const stat=await lstat(dir);
   if(!stat.isDirectory()||stat.isSymbolicLink()||(stat.mode&0o077)!==0)throw new Error('The preview pool state directory must be a private directory');
 }
-const alive=pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code==='EPERM';}};
 const host=hostname();
-// A stale lock is moved aside under a unique name before it is removed, so a lock another
-// process made in the meantime is put back instead of being broken.
-async function breakStale(lockPath,seen){
-  const aside=`${lockPath}.${randomUUID()}.stale`;
-  try{await rename(lockPath,aside);}catch(error){if(error.code==='ENOENT')return;throw error;}
-  const moved=await readFile(aside,'utf8').catch(()=>null);
-  if(moved!==seen)await link(aside,lockPath).catch(()=>{/* Another live lock is already back in place. */});
-  await rm(aside,{force:true});
-}
 // The lock only covers reading and writing the state, and recording the folder on first use.
 async function withState(deps,change){
-  const dir=stateDir(deps),lockPath=join(dir,'state.lock'),now=deps.now??Date.now,sleep=deps.sleep??(ms=>new Promise(r=>setTimeout(r,ms)));
-  await privateDir(dir);
-  const deadline=now()+(deps.lockWaitMs??30_000);let lock;
-  while(!lock){
-    lock=await open(lockPath,'wx',0o600).catch(error=>{if(error.code!=='EEXIST')throw error;return null;});
-    if(lock)break;
-    const seen=await readFile(lockPath,'utf8').catch(()=>null),age=await lstat(lockPath).then(x=>Date.now()-x.mtimeMs,()=>0);
-    let holder=null;try{holder=JSON.parse(seen);}catch{/* Not written yet. */}
-    // A lock left by a stopped process, or older than two minutes, is stale. One not yet written is given ten seconds.
-    if(seen!==null&&(holder?((holder.host??host)===host&&!alive(holder.pid))||Date.now()-holder.at>120_000:age>10_000)){await breakStale(lockPath,seen);continue;}
-    if(now()>deadline)throw refuse('Another preview is updating the preview pool state; retry when it finishes',{code:'provider-failed',provider:'google'});
-    await sleep(100);
-  }
-  try{
-    await lock.writeFile(JSON.stringify({pid:process.pid,host,at:Date.now()}));
+  const dir=stateDir(deps);await privateDir(dir);
+  return withLock(join(dir,'state.lock'),async()=>{
     const state=await readState(dir),result=await change(state);
     const temporary=join(dir,`state.${randomUUID()}.tmp`);await writeFile(temporary,JSON.stringify(state,null,2)+'\n',{flag:'wx',mode:0o600});await rename(temporary,join(dir,'state.json'));
     return result;
-  }finally{await lock.close();await rm(lockPath,{force:true});}
+  },{busy:'Another preview is updating the preview pool state; retry when it finishes',code:'provider-failed',provider:'google',waitMs:deps.lockWaitMs??30_000,ownerlessMs:10_000,now:deps.now,sleep:deps.sleep});
 }
 const poolFor=(state,account)=>{const pool=state.pools[account]??={folderId:null,slots:{},retired:{}};pool.slots??={};pool.retired??={};return pool;};
 // A lease ends at its deadline, or as soon as the process on this computer that holds it has stopped.
-const leased=(slot,now)=>Boolean(slot?.lease&&slot.lease.until>now&&(slot.lease.host!==host||alive(slot.lease.pid)));
+const leased=(slot,now)=>Boolean(slot?.lease&&slot.lease.until>now&&(slot.lease.host!==host||processAlive(slot.lease.pid)));
 
 // The state as it is now: which pool file shows which generation. Read-only and local.
 export async function poolState(deps={}){return readState(stateDir(deps));}

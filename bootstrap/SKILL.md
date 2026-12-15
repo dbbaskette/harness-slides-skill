@@ -1,11 +1,12 @@
 ---
 name: harness-slides
-description: Create, redesign, edit and visually review editable Google Slides or PowerPoint decks from briefs, source documents or existing presentations, with optional brand add-ons.
+description: Create, redesign, edit or review editable Google Slides or PowerPoint decks from briefs, documents, PDFs, posters or existing decks. For a named company brand, start with harness-brand if installed.
 ---
 
 # Harness Slides
 
-Run the installed helper for new work.
+Run the installed helper for new work. For a new deck in a named brand, use the
+`harness-brand` skill's `guidance start` instead.
 
 ```sh
 node "<installed-skill>/scripts/sync-guidance.mjs" start --project "<content-project>"
@@ -22,6 +23,3 @@ paths. Handle commands and JSON yourself. Respect scope, sources and prior answe
 
 When guidance changes, recheck affected reviews. Only the trusted installer
 updates executable helpers.
-
-For icon assessment or additions also use the installed runtime's
-`references/icon-opportunities.md` and the selected brand's approved catalog.

@@ -14,6 +14,7 @@ import {hash} from '../scripts/lib/common.mjs';
 import {validateComposition,compileComposition,composeContract} from '../scripts/lib/compose.mjs';
 import {emitNativePptx} from '../scripts/lib/pptx-native.mjs';
 import {renderPptxScene} from '../scripts/lib/pptx-render.mjs';
+import * as preview from '../scripts/lib/chart-preview.mjs';
 
 const exec=promisify(execFile),cli=fileURLToPath(new URL('../scripts/harness-slides.mjs',import.meta.url));
 const names=async file=>(await exec('unzip',['-Z1',file])).stdout.trim().split('\n');
@@ -174,7 +175,7 @@ test('a template\'s own sample chart is dropped with its slide, and the new char
   const dir=await temporary(t),c=await chartBrand(dir),path=join(dir,'chart-template.pptx'),output=join(dir,'deck.pptx');
   await renderPptxScene({version:2,title:'Template',mode:'new',canvas:{width:960,height:540},slides:[{id:'sample_chart',title:'Sample',sources:['brief:test'],
     elements:[{id:'sample_data',type:'chart',x:40,y:40,width:400,height:300,chartType:'bar',series:[{name:'Old',labels:['x','y'],values:[1,2]}],source:'sample'}]}]},path);
-  assert.ok((await names(path)).some(n=>/^ppt\/charts\/chart\d+\.xml$/.test(n)),'the template carries a chart of its own');
+  assert.ok((await names(path)).some(n=>/^ppt\/charts\/\w+\.xml$/.test(n)),'the template carries a chart of its own');
   const sha256=hash(await readFile(path)),next=structuredClone(c);next.sources=[{path,sha256}];Object.assign(next.design.nativeTemplate,{path,sha256});next.revision=contractRevision(next);
   await emitNativePptx({...await compileComposition(chartComposition(),next),brand:next,output,base:dir});
   assert.deepEqual(await audit(output),[]);
@@ -186,8 +187,8 @@ test('a template\'s own sample chart is dropped with its slide, and the new char
 test('a scene chart still renders through the generated deck, with its title and units',async t=>{
   const dir=await temporary(t),c=await chartBrand(dir),{scene}=await compileComposition(chartComposition(),c),output=join(dir,'scene-deck.pptx');
   await renderPptxScene(scene,output);
-  const listed=await names(output);assert.equal(listed.filter(n=>/^ppt\/charts\/chart\d+\.xml$/.test(n)).length,3);
-  const all=(await Promise.all(listed.filter(n=>/^ppt\/charts\/chart\d+\.xml$/.test(n)).map(n=>part(output,n)))).join('');
+  const listed=await names(output);assert.equal(listed.filter(n=>/^ppt\/charts\/\w+\.xml$/.test(n)).length,3);
+  const all=(await Promise.all(listed.filter(n=>/^ppt\/charts\/\w+\.xml$/.test(n)).map(n=>part(output,n)))).join('');
   assert.match(all,/Bookings by region/);assert.match(all,/\$M/);
 });
 
@@ -204,4 +205,55 @@ test('the Google import acceptance deck for charts is prepared locally from the 
   assert.deepEqual(expected.charts[0].series,[{name:'2025',values:[12.5,9,7]},{name:'2026',values:[15,11.25,8]}]);
   assert.deepEqual(expected.charts[2].colors,['#2867B2','#0091DA','#555555']);
   await assert.rejects(()=>exec('node',[script,'prepare',output]),/EEXIST/);
+});
+
+const formatsOf=(chartType,...values)=>{const {value,axis,percent}=preview.chartFormats({chartType,series:values.map((v,i)=>({name:`s${i}`,labels:v.map((_,n)=>`c${n}`),values:v}))});return [value,axis,percent];};
+test('number formats come from the data: separators, only the decimals it needs, and tenths where whole percents mislead',()=>{
+  assert.deepEqual(formatsOf('bar',[0.4,12.5,13.4]).slice(0,2),['#,##0.0','General']);
+  assert.deepEqual(formatsOf('bar',[1234567,15]).slice(0,2),['#,##0','#,##0']);
+  assert.equal(formatsOf('bar',[1234567.891,2345678.2])[0],'#,##0');
+  assert.deepEqual(formatsOf('bar',[2450,1/3]).slice(0,2),['#,##0.00','#,##0']);
+  assert.deepEqual(formatsOf('bar',[0,0]).slice(0,2),['#,##0','General']);
+  // A computed sum keeps the decimals it was meant to have, and a tiny value is never shown as zero.
+  assert.equal(formatsOf('bar',[0.1+0.2,0.7])[0],'#,##0.0');
+  assert.equal(formatsOf('bar',[0.004,0.02])[0],'#,##0.000');
+  assert.equal(formatsOf('line',[2400.5,2403])[1],'#,##0.0');
+  assert.equal(formatsOf('pie',[50,30,20])[2],'0%');
+  assert.equal(formatsOf('pie',[199,1])[2],'0.0%');
+  assert.equal(formatsOf('pie',[40.4,30.3,20.2,9.1])[2],'0.0%');
+  assert.equal(formatsOf('pie',[1,1,1])[2],'0%');
+  assert.equal(formatsOf('pie',[12.5,12.5,12.5,62.5])[2],'0.0%');
+});
+
+test('both writers and the studio preview show the same numbers, a pie names its slices and one series has one color',async t=>{
+  const dir=await temporary(t),c=await chartBrand(dir),native=join(dir,'native.pptx'),scene=join(dir,'scene.pptx');
+  const of=(id,kind,categories,values)=>({id,title:`Chart ${id}`,sources:['brief:test'],canvas:{type:'chart',id:`${id}_chart`,kind,data:{categories,series:[{name:'2026',values}]}}});
+  const compiled=await compileComposition({version:1,title:'Numbers',slides:[of('small','bar',['a','b','c'],[0.4,12.5,13.4]),of('large','bar',['a','b','c'],[1234567,2450,-900]),of('share','pie',['Servers','People','Travel'],[199,120,1])]},c);
+  await emitNativePptx({...compiled,brand:c,output:native,base:dir});await renderPptxScene(compiled.scene,scene);
+  for(const file of [native,scene]) {
+    const charts=await Promise.all((await names(file)).filter(n=>/charts\/\w+\.xml$/.test(n)).sort().map(n=>part(file,n)));
+    const shown=xml=>[...new Set([...xml.matchAll(/<c:dLbls?>.*?<\/c:dLbls?>/gs)].flatMap(m=>[...m[0].matchAll(/<c:numFmt formatCode="([^"]+)"/g)].map(f=>f[1])))];
+    const axis=xml=>xml.match(/<c:valAx>.*?<c:numFmt formatCode="([^"]+)"/s)[1];
+    assert.deepEqual([shown(charts[0]),axis(charts[0])],[['#,##0.0'],'General'],file);
+    assert.deepEqual([shown(charts[1]),axis(charts[1])],[['#,##0'],'#,##0'],file);
+    assert.deepEqual(shown(charts[2]),['0.0%'],file);
+    assert.doesNotMatch(charts[2],/<c:showCatName val="0"\/>|<c:showPercent val="0"\/>/,file);
+    // The bars of one series share its color; only a pie colors each point.
+    for(const xml of charts.slice(0,2)){assert.doesNotMatch(xml,/<c:dPt>/,file);assert.match(xml,/<c:ser>.*?<c:spPr>\s*<a:solidFill><a:srgbClr val="2867B2"\/>/s,file);}
+  }
+  const drawn=compiled.scene.slides.map(s=>preview.chartPreview(s.elements.find(e=>e.type==='chart'),['#111111','#222222','#333333'],'#000000'));
+  for(const label of ['0.4','12.5','13.4'])assert.ok(drawn[0].includes(`>${label}</text>`),label);
+  for(const label of ['1,234,567','2,450','-900'])assert.ok(drawn[1].includes(`>${label}</text>`),label);
+  for(const label of ['Servers','62.2%','37.5%','0.3%'])assert.ok(drawn[2].includes(`>${label}</text>`),label);
+  // The studio sends the function to the browser as text.
+  assert.equal(new Function('escape',`return (${preview.chartRenderer.toString()})(escape)`)(v=>v)(compiled.scene.slides[0].elements.find(e=>e.type==='chart'),['#111111'],'#000000'),drawn[0]);
+});
+
+test('the axis of a bar chart with negative values leaves room below them and has a step at zero',async t=>{
+  const dir=await temporary(t),axis=async(name,values)=>{
+    const output=join(dir,name),slide={id:'axis_slide',title:'Change',sources:['brief:test'],elements:[{id:'axis_chart',type:'chart',chartType:'bar',x:40,y:40,width:400,height:300,source:'brief:test',series:[{name:'Change',labels:values.map((_,i)=>`Q${i+1}`),values}]}]};
+    await renderPptxScene({version:2,title:'Axis',mode:'new',canvas:{width:960,height:540},slides:[slide]},output);
+    const xml=await part(output,(await names(output)).find(n=>/^ppt\/charts\/chart\d+\.xml$/.test(n)));return [xml.match(/<c:min val="([^"]+)"/)?.[1],xml.match(/<c:majorUnit val="([^"]+)"/)?.[1]].map(v=>v&&Number(v));
+  };
+  assert.deepEqual(await axis('large.pptx',[-10,12,1234567]),[-500000,500000]);assert.deepEqual(await axis('small.pptx',[-.3,.5]),[-.4,.2]);assert.equal((await axis('positive.pptx',[3,4]))[0],0);
 });

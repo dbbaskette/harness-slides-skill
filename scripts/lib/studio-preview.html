@@ -106,7 +106,7 @@ function apply(node, fields = {}) {
     fields.data.rows.forEach((row,i)=>row.forEach((v,j)=>{node.rows[i].cells[j].textContent=v;}));
   } else if (fields.data?.series) {
     const {series,categories,units} = fields.data;
-    const e = {chartType:node.dataset.kind,title:node.dataset.title,units,width:parseFloat(node.style.width),height:parseFloat(node.style.height),
+    const e = {chartType:node.dataset.kind,title:fields.data.title ?? node.dataset.title,units,width:parseFloat(node.style.width),height:parseFloat(node.style.height),
       series:series.map(({name,values})=>({name,labels:categories,values}))};
     node.innerHTML = chartPreview(e,node.dataset.colors.split(','),node.dataset.ink);
   } else if (original.changed) node.innerHTML = original.content;

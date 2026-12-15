@@ -5,21 +5,15 @@ harness can run subagents, and the user has approved the direction and the
 per-slide proposals. It finishes sooner and uses more tokens; tell the user
 that in one line when you choose it. Otherwise build the deck yourself.
 
-Once the direction and each slide's claim, relation and focal point are settled,
-slides no longer depend on each other. What still does is how the deck reads as
-a whole, and that stays with you.
-
-A worker is a designer, not a typist. Hand over what each slide must make the
-audience understand and everything it has to work with, and let the worker
-decide how to draw it. A brief that dictates the structure gets that structure
-back, at the quality of a one-line sketch.
+How the deck reads as a whole stays with you. A worker is a designer, not a
+typist: hand over what each slide must make the audience understand and
+everything it has to work with, and let the worker decide how to draw it.
 
 ## The lead
 
 1. **Split the content slides into sections** of three or four neighbouring
    slides, one worker each, up to about eight workers; past that, make the
-   sections larger. A designing worker spends several minutes on a slide, so a
-   small section is what keeps the build short. Keep slides that are compared
+   sections larger. Keep slides that are compared
    with each other, or that build on each other, in one section. Keep the
    cover, section breaks and closing slide yourself.
 2. **Write the house style once**, in `presentation-brief.md`, and keep it to
@@ -30,8 +24,8 @@ back, at the quality of a one-line sketch.
    hold; that turns every section into the same boxes.
 3. **Brief each worker** with everything below. A worker knows only its brief
    and [the worker's guide](parallel-build.md#if-you-are-a-worker).
-   `outline start` writes these briefs from an approved [draft](draft.md); add
-   what it cannot know, the guidance entry and each worker's preview file.
+   `outline start` writes these briefs, with the `--pool-size`, from an approved
+   [draft](draft.md). Add the guidance entry.
 4. **Write your own file** while they work: cover, section breaks, closing.
 5. **Merge, then review as a deck.** List the files in deck order and join them:
 

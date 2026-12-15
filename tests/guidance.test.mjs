@@ -355,3 +355,20 @@ test('batched guidance preserves exact blob boundaries and rejects invalid or ov
   await assert.rejects(start(f),/size limit/);
   assert.equal(await tasks(f),1);
 });
+test('a first start without a network uses the guidance the runtime was installed with, and main\'s once it is back', async t => {
+  const f = await fixture(t), home = join(f.dir, 'home'), repo = fileURLToPath(new URL('../', import.meta.url));
+  const { runtime } = await install({ home, shared: join(f.dir, 'shared') }), helper = join(home, '.claude/skills', skill, 'scripts/sync-guidance.mjs');
+  // No Git on PATH: the fetch fails as it does without a network.
+  const offline = async (...args) => JSON.parse((await exec(process.execPath, [helper, ...args, '--project', f.project], { env: { HOME: home, PATH: join(f.dir, 'no-tools') } })).stdout);
+  const first = await offline('start');
+  assert.equal(first.freshness, 'offline'); assert.match(first.notice, /Could not check for newer guidance\. Using the guidance installed with this runtime\./);
+  // The full guidance, not the small discovery entry, with the references it names.
+  assert.equal(await readFile(first.guidance, 'utf8'), await readFile(join(repo, 'SKILL.md'), 'utf8'));
+  assert.deepEqual((await readdir(join(first.guidance, '../references'))).sort(), (await readdir(join(repo, 'references'))).sort());
+  const again = await offline('resume', '--task', first.task); assert.equal(again.revision, first.revision); assert.equal(again.freshness, 'offline');
+  const online = await resume({ project: f.project, runtime, source: f.source, task: first.task }).catch(error => error);
+  assert.equal(online.revision, f.first); assert.equal(online.freshness, 'current-at-resume'); assert.match(await readFile(online.guidance, 'utf8'), /First guidance/);
+  // Guidance that was fetched but is not acceptable is refused, not replaced by the installed one.
+  await writeFile(join(f.source, 'guidance/manifest.json'), JSON.stringify({ schema: 2, skill, entry: 'SKILL.md', minimumRuntime: '0.2.0' })); await f.commit();
+  await assert.rejects(start({ project: f.project, runtime, source: f.source }), /Unsupported guidance contract/);
+});
