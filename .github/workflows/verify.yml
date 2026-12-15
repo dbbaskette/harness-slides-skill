@@ -40,6 +40,8 @@ jobs:
       - run: npm run test:setup
       - run: npx playwright install --with-deps chromium
       - run: npm run test:native
+      # The core job has no Arial, so only here are words measured in the real font on Linux.
+      - run: node --test tests/compose.test.mjs tests/code-spans.test.mjs
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

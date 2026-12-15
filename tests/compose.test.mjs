@@ -561,24 +561,30 @@ test('without a native template an opening slide stands its words together mid-s
   assert.ok(long.height>sl.titleBox.height&&long.y+long.height<sl.contentBox.y+sl.contentBox.height);
 });
 
+// A word is refused for its width only when the brand's font is there to measure it; without it the fit is an estimate.
+const arial=async()=>{const {resolveFont}=await import('../scripts/lib/text-metrics.mjs');return Boolean((await resolveFont('Arial')).font&&(await resolveFont('Arial',{bold:true})).font);};
+const refusedWhenMeasured=async(compile,message)=>await arial()?assert.rejects(compile,message):compile();
+
 test('text without spaces between words is not one unbreakable word',async()=>{
   const c=brand(),narrow=words=>deck({type:'stack',direction:'row',children:[{type:'text',id:'side_text',text:words},{type:'text',id:'wide_text',text:'x',weight:6}]});
   for(const words of ['潮の満ち引きに合わせて作業員が到着します。','潮汐來臨之前船員已經到達港口','ทีมงานมาถึงก่อนน้ำขึ้นและออกจากท่าเรือ','조수간만의차이를미리확인하고도착합니다'])await compileComposition(narrow(words),c);
-  await assert.rejects(()=>compileComposition(narrow('Harbourmasterscertification'),c),/side_text: the word "Harbourmasterscertification" needs/);
-  await assert.rejects(()=>compileComposition(narrow('潮Harbourmasterscertification潮'),c),/the word "Harbourmasterscertification" needs/);
+  await refusedWhenMeasured(()=>compileComposition(narrow('Harbourmasterscertification'),c),/side_text: the word "Harbourmasterscertification" needs/);
+  await refusedWhenMeasured(()=>compileComposition(narrow('潮Harbourmasterscertification潮'),c),/the word "Harbourmasterscertification" needs/);
 });
 
 test('a word wider than its table column is refused, naming the column',async()=>{
   const c=brand(),table=(widths,word='Harbourmasterscertification')=>deck({type:'table',id:'crew_table',widths,rows:[['Crew','Course','Days'],['Pier team',word,'4']]});
-  await assert.rejects(()=>compileComposition(table([3,1,3]),c),/slide_one\/crew_table: the word "Harbourmasterscertification" in column 2 needs [\d.]+pt but the column leaves [\d.]+pt; give the column a larger share in widths/);
+  await refusedWhenMeasured(()=>compileComposition(table([3,1,3]),c),/slide_one\/crew_table: the word "Harbourmasterscertification" in column 2 needs [\d.]+pt but the column leaves [\d.]+pt; give the column a larger share in widths/);
   await compileComposition(table([1,2,1]),c);await compileComposition(table([3,1,3],'Short words'),c);
 });
 
 test('a bulleted line is measured at the width its hanging indent leaves',async()=>{
   const {measureText,resolveFont,bulletHang}=await import('../scripts/lib/text-metrics.mjs'),{font}=await resolveFont('Arial');
   const words='crew tide pier '.repeat(12).trim(),lines=(text,width,extra)=>measureText(text,{font,fontSize:20,width,height:1e4,...extra}).lines;
-  for(let width=120;width<400;width+=20)assert.equal(lines(`• ${words}`,width,{bullets:true}),lines(words,width-bulletHang(20)),`at ${width}`);
-  assert.equal(lines(`- ${words}`,200,{bullets:true}),lines(`- ${words}`,200));
+  if(font){
+    for(let width=120;width<400;width+=20)assert.equal(lines(`• ${words}`,width,{bullets:true}),lines(words,width-bulletHang(20)),`at ${width}`);
+    assert.equal(lines(`- ${words}`,200,{bullets:true}),lines(`- ${words}`,200));
+  }
   const height=async text=>byId((await compileComposition(deck({type:'stack',direction:'row',children:[{type:'stack',direction:'column',children:[{type:'text',id:'list_text',text},{type:'spacer'}]},{type:'spacer',weight:3}]}),brand())).scene,'list_text').height;
   assert.ok(await height('• one two three four five six seven')>=await height('one two three four five six seven'));
 });
