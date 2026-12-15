@@ -132,14 +132,26 @@ export async function buildWorkspace({root,expectedDigest}) {
 export async function verifiedBuild(root) {
   return verifyLoadedBuild(await loadWorkspace(root));
 }
-async function verifyLoadedBuild(w) {
+export async function workspacePowerPoint(w) {
+  if (w.manifest.format !== 'pptx') throw new Error('This workspace has no PowerPoint build.');
+  const {powerPoint} = await verifyLoadedBuild(w, true);
+  if (!powerPoint) throw new Error('This version has no PowerPoint build.');
+  return powerPoint;
+}
+async function verifyLoadedBuild(w, keepPowerPoint = false) {
   if(w.designProject)await requireSceneDesign(w.scene,w.designProject,w.manifest.designRevision);const dir=join(w.root,'versions',w.current.id,'build'),record=await json(await regularInside(w.root,`versions/${w.current.id}/build/build.json`));
   if(w.manifest.brandContract){const contract=await json(await regularInside(w.root,w.manifest.brandContract));if(contract.revision!==w.manifest.brandRevision)throw new Error('Pinned brand contract changed');const {checkBrandSources}=await import('./brand-contract.mjs');await checkBrandSources(contract);}
   if(record.sceneDigest!==w.current.sceneDigest||record.version!==w.current.id)throw new Error('Build does not match current scene');
-  for(const [name,sha] of Object.entries(record.artifacts))if(!/^[\w.-]+$/.test(name)||hash(await readFile(await regularInside(dir,name)))!==sha)throw new Error('Built artifact changed; build a new version and review it');
+  let powerPoint;
+  for (const [name,sha] of Object.entries(record.artifacts)) {
+    if (!/^[\w.-]+$/.test(name)) throw new Error('Invalid build artifact name');
+    const bytes = await readFile(await regularInside(dir,name));
+    if (hash(bytes) !== sha) throw new Error('Built artifact changed; build a new version and review it');
+    if (keepPowerPoint && name === 'deck.pptx') powerPoint = bytes;
+  }
   await qualityInputs(w);
   if(record.artifacts['quality-report.json']){const quality=await json(await regularInside(dir,'quality-report.json'));for(const font of quality.fontEvidence??[])if(font.path&&hash(await readFile(font.path))!==font.sha256)throw new Error('Measured font changed; rebuild and review');}
-  return {w,dir,record};
+  return {w,dir,record,...(keepPowerPoint ? {powerPoint} : {})};
 }
 async function qualityInputs(w){const result={policy:w.manifest.qualityPolicy??1};for(const [key,name] of [['designReport','designReportDigest'],['fonts','fontsDigest']])if(w.manifest[key]){const value=await json(await regularInside(w.root,w.manifest[key]));if(digest(value)!==w.manifest[name])throw new Error('Pinned quality input changed');result[key]=value;}return result;}
 export async function workspaceQuality(root,slideId){

@@ -5,6 +5,8 @@ import {join,resolve,relative} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {json,digest,hash,regularInside,inside,recordedPath,recordedLocation} from './common.mjs';
 
+import {batch,validateData} from './studio-edits.mjs';
+
 const manifestName='project.json';
 export const compiledFiles=['scene.json','structure.json','compose-report.json','brand-contract.json','composition.json'];
 async function atomic(path,value){const temporary=path+'.'+randomUUID()+'.tmp';try{await writeFile(temporary,JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});await rename(temporary,path);}finally{await rm(temporary,{force:true});}}
@@ -31,13 +33,35 @@ export async function loadCompositionProject(root){
   const {verifyBuiltAssets}=await import('./assets.mjs');await verifyBuiltAssets(compiled);
   return {root,compiled,manifest,current:{...current,sceneDigest:binding},versions:manifest.versions,scene:await json(join(compiled,'scene.json')),composition:await json(join(compiled,'composition.json'))};
 }
+// Only a build made in this compiled version can be offered for download.
+// Return the same bytes we checked, even if the file is replaced during the request.
+class ChangedBuild extends Error {}
+export async function compositionPowerPoint(w) {
+  const build = w.current.build;
+  if (!build || resolve(w.root, build.path) !== join(w.compiled, 'build/deck.pptx')) throw new Error('No PowerPoint build for this version.');
+  const bytes = await readFile(await regularInside(w.root, relative(w.root, join(w.compiled, 'build/deck.pptx'))));
+  if (hash(bytes) !== build.sha256) throw new ChangedBuild('Built artifact changed. Save a new version and rebuild.');
+  return bytes;
+}
 export async function compositionStatus(root){
   return loadedCompositionStatus(await loadCompositionProject(root));
 }
 export async function loadedCompositionStatus(w){
   const {root}=w,result={root:w.root,kind:'composition',version:w.current.id,sceneDigest:w.current.sceneDigest,versions:w.versions.length,ready:false,status:'draft',next:'Build, preview and inspect this version'};
   let critiqueComplete=false;
-  if(w.current.build)try{const file=resolve(root,w.current.build.path);result.build=w.current.build.path;result.status=hash(await readFile(file))===w.current.build.sha256?'built; native review required':'built artifact changed';}catch(error){result.status='built artifact unavailable';result.next=error.message;}
+  if (w.current.build) {
+    try {
+      await compositionPowerPoint(w);
+      result.build = w.current.build.path;
+      result.status = 'built; native review required';
+      result.next = 'Preview and inspect this version';
+    } catch (error) {
+      result.status = error instanceof ChangedBuild ? 'built artifact changed' : 'built artifact unavailable';
+      result.next = 'Save a new version and rebuild before review.';
+      result.readyForUserReview = false;
+      return result;
+    }
+  }
   if(w.current.preview)try{
     const preview=resolve(root,w.current.preview.path),{verifyCriticPacket,assessCompositionCritique}=await import('./compose-preview.mjs');
     const packet=await verifyCriticPacket(preview,await json(join(preview,'critic.json')));
@@ -70,8 +94,23 @@ export async function recordCompositionArtifact(root,compiled,kind,value){
     const entry=w.manifest.versions.at(-1);entry[kind]={...value,path:recordedPath(root,value.path,root)};await atomic(join(root,manifestName),w.manifest);
   });
 }
-function sourceNode(comp,id){let found;const walk=n=>{if(!n)return;if(n.id===id)found=n;for(const c of n.children??[])walk(c);if(n.hub)walk(n.hub);};for(const slide of comp.slides){if(`${slide.id}_title`===id)return {node:slide,key:'title'};walk(slide.canvas);}return found?{node:found,key:'text'}:null;}
-export function editableCompositionObjects(comp){const ids=[];const walk=n=>{if(!n)return;if(typeof n.text==='string')ids.push(n.id);for(const c of n.children??[])walk(c);walk(n.hub);};for(const s of comp.slides){ids.push(`${s.id}_title`);walk(s.canvas);}return ids;}
+// Use one inventory for both the editor and its write boundary.
+function editSources(comp) {
+  const sources = new Map();
+  function walk(node) {
+    if (!node) return;
+    if (node.type === 'chart' || node.type === 'table') sources.set(node.id, {node,key:'data'});
+    if (node.id && typeof node.text === 'string') sources.set(node.id, {node, key:'text'});
+    for (const child of node.children ?? []) walk(child);
+    walk(node.hub);
+  }
+  for (const slide of comp.slides) {
+    sources.set(slide.id + '_title', {node:slide, key:'title'});
+    walk(slide.canvas);
+  }
+  return sources;
+}
+export function editableCompositionObjects(comp) { return [...editSources(comp).keys()]; }
 async function revise(w,composition,base,expectedDigest,note){
   if(w.current.sceneDigest!==expectedDigest)throw new Error('Composition changed since it was opened: someone saved a newer version first. Reload to see it, then make your edit again.');
   const {compileCompositionFile}=await import('./compose-file.mjs');
@@ -92,11 +131,37 @@ async function revise(w,composition,base,expectedDigest,note){
     await atomic(join(w.root,manifestName),w.manifest);return w.manifest.versions.at(-1);
   }catch(error){if(created)await rm(output,{recursive:true,force:true});throw error;}finally{await rm(temporary,{force:true});}
 }
-export async function editCompositionProject({root,id,fields,expectedDigest}){
-  return locked(root,async()=>{const w=await loadCompositionProject(root),source=sourceNode(w.composition,id);
-    if(!source||typeof fields?.text!=='string'||Object.keys(fields).some(k=>k!=='text'))throw new Error('Composition studio edits text; use the composition source for layout changes');
-    if(w.current.sceneDigest===expectedDigest&&source.node[source.key]===fields.text)return {unchanged:true,...w.current};
-    source.node[source.key]=fields.text;return revise(w,w.composition,w.compiled,expectedDigest,`Edited ${id}`);
+export async function editCompositionProject(request){
+  const {root,expectedDigest} = request, edits = batch(request);
+  return locked(root, async () => {
+    const w = await loadCompositionProject(root), sources = editSources(w.composition);
+    if (expectedDigest !== w.current.sceneDigest) throw new Error('Composition changed since it was opened. Reload before saving.');
+    const elements = new Map(w.scene.slides.flatMap(s=>s.elements.map(e=>[e.id,e])));
+    let changed = false;
+    for (const {id,fields} of edits) {
+      const notes = Object.hasOwn(fields,'notes');
+      const {node,key} = notes ? {node:w.composition.slides.find(s=>s.id===id),key:'notes'} : sources.get(id) ?? {};
+      if (!node || Object.keys(fields).length !== 1) throw new Error('Edit one source field per object. Use the composition source for layout changes.');
+      if (key === 'data') {
+        const {data} = fields, e = elements.get(id);
+        validateData(e,data);
+        if (node.type === 'table') node.rows = data.rows;
+        else {
+          node.data = {categories:data.categories,series:data.series.map(({name,values})=>({name,values}))};
+          if (data.source !== e.source) node.source = data.source;
+          if (data.units?.trim()) node.units = data.units;
+          else delete node.units;
+        }
+      } else {
+        const value = notes ? fields.notes : fields.text;
+        if (typeof value !== 'string') throw new Error('Edit text or speaker notes.');
+        if ((node[key] ?? '') === value) continue;
+        node[key] = value;
+      }
+      changed = true;
+    }
+    if (!changed) return {unchanged:true,...w.current};
+    return revise(w,w.composition,w.compiled,expectedDigest,edits.length === 1 ? 'Edited ' + edits[0].id : 'Edited ' + edits.length + ' items');
   });
 }
 export async function restoreCompositionProject({root,id,expectedDigest}){

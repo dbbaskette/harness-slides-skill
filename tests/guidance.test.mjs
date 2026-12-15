@@ -335,3 +335,23 @@ test('a planted guidance repository cannot substitute objects or history', async
   result = await start(f); assert.equal(result.revision, head); assert.match(await readFile(result.guidance, 'utf8'), /Second guidance/);
   assert.deepEqual(await readdir(markers), []);
 });
+
+test('batched guidance preserves exact blob boundaries and rejects invalid or oversized files', async t => {
+  const f = await fixture(t);
+  const content = 'Résumé · 説明\n\nblob 0\n';
+  await writeFile(join(f.source,'references/design.md'),content);
+  const file = join(f.source,'references/empty.md');
+  await writeFile(file,'');
+  await f.commit();
+  const result = await start(f);
+  const reference = name => readFile(join(result.guidance,'../references',name),'utf8');
+  assert.equal(await reference('design.md'),content);
+  assert.equal(await reference('empty.md'),'');
+  await writeFile(file,Buffer.from([0xff]));
+  await f.commit();
+  await assert.rejects(start(f),/utf-8/i);
+  await writeFile(file,Buffer.alloc(1024*1024+1));
+  await f.commit();
+  await assert.rejects(start(f),/size limit/);
+  assert.equal(await tasks(f),1);
+});

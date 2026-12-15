@@ -102,6 +102,11 @@ test('composition studio edits reflow source, reject stale saves, restore, resum
   await restoreCompositionProject({root:output,id:'v000001',expectedDigest:w.current.sceneDigest});const result=await buildCompositionProject(output);assert.match(await part(result.output,'ppt/slides/harnessSlide1.xml'),/<a:stCxn /);
   await studio.close();const moved=join(dir,'moved-project');await rename(output,moved);w=await loadCompositionProject(moved);assert.equal(w.current.id,'v000003');assert.equal((await compositionStatus(moved)).status,'built; native review required');
   assert.equal((await buildCompositionProject(moved)).status,'unchanged build');
+  await writeFile(join(moved,w.current.build.path),'tampered');
+  const stale=await compositionStatus(moved);
+  assert.equal(stale.readyForUserReview,false);
+  assert.equal(stale.build,undefined);
+  assert.equal(stale.status,'built artifact changed');
 });
 
 test('doctor uses Poppler version flags and configured tool paths',async()=>{
@@ -113,8 +118,11 @@ test('branded composition revisions link preview findings, resume state and rest
   const dir=await temporary(t),file=join(dir,'source.json'),brandFile=join(dir,'brand.json'),root=join(dir,'project');await writeFile(brandFile,JSON.stringify(await brand(dir)));await writeFile(file,JSON.stringify(comp()));
   await compileCompositionFile({file,brand:brandFile,output:root});let w=await loadCompositionProject(root);
   await editCompositionProject({root,id:'first_label',fields:{text:'Revised branded source'},expectedDigest:w.current.sceneDigest});w=await loadCompositionProject(root);
+  const built=await buildCompositionProject(root);
   const fixture=fakeRenderer(),preview=join(root,'preview-v2'),result=await previewComposition({file:w.compiled,output:preview,renderer:'local'},fixture.deps),answers=join(dir,'answers.json');await writeFile(answers,JSON.stringify(assessment(result)));await recordCritique({file:preview,assessment:answers});
   const status=await compositionStatus(root);assert.equal(status.readyForUserReview,true);assert.equal(status.ready,false);assert.deepEqual(status.findings,[]);
+  await writeFile(built.output,'replacement after critique');
+  assert.equal((await compositionStatus(root)).readyForUserReview,false);
   await restoreCompositionProject({root,id:'v000001',expectedDigest:w.current.sceneDigest});const restored=await compositionStatus(root);assert.equal(restored.version,'v000003');assert.equal(restored.readyForUserReview,false);assert.equal(restored.preview,undefined);
 });
 
@@ -123,4 +131,55 @@ test('a version collision preserves the existing directory and the current proje
   await assert.rejects(()=>editCompositionProject({root:output,id:'first_label',fields:{text:'Changed'},expectedDigest:w.current.sceneDigest}),/EEXIST/);
   assert.equal(await readFile(join(reserved,'keep.txt'),'utf8'),'existing work');assert.equal((await loadCompositionProject(output)).current.id,'v000001');
   assert.equal((await compositionStatus(output)).sceneDigest,w.current.sceneDigest);
+});
+
+test('Studio keeps composition notes separate from provenance across revisions and verifies downloads',async t=>{
+  const dir=await temporary(t),file=join(dir,'source.json'),output=join(dir,'compiled');
+  const source=comp();
+  source.slides[0].provenance='evidence-01';
+  await writeFile(file,JSON.stringify(source));
+  await compileCompositionFile({file,output});
+  const studio=await startStudio({root:output});
+  t.after(()=>studio.close());
+  const state=async()=> (await fetch(studio.url+'state?editor')).json();
+  const initial=await state();
+  assert.equal(initial.scene.slides[0].notes,source.slides[0].notes);
+  const edit=()=>fetch(studio.url+'edit',{method:'POST',headers:{Origin:new URL(studio.url).origin,'Content-Type':'application/json'},
+    body:JSON.stringify({id:'flow_slide',fields:{notes:'New explanation'},expectedDigest:initial.current.sceneDigest})});
+  assert.equal((await edit()).status,200);
+  assert.equal((await edit()).status,400);
+  const w=await loadCompositionProject(output);
+  assert.equal(w.scene.slides[0].notes,'New explanation\n\nProvenance: evidence-01');
+  assert.equal((await state()).scene.slides[0].notes,'New explanation');
+  const build=await buildCompositionProject(output);
+  const download=current=>fetch(studio.url+'download?'+new URLSearchParams({version:current.id,digest:current.sceneDigest}));
+  assert.equal((await download(initial.current)).status,409);
+  assert.deepEqual(Buffer.from(await (await download(w.current)).arrayBuffer()),await readFile(build.output));
+  await writeFile(build.output,'replaced');
+  assert.equal((await download(w.current)).status,400);
+});
+
+test('composed table, chart and speaker notes save together and invalid values leave history intact',async t=>{
+  const dir=await temporary(t),file=join(dir,'source.json'),root=join(dir,'compiled');
+  const slides=[
+    {id:'table_slide',title:'Data table',sources:['brief:test'],canvas:{id:'grid_data',type:'table',rows:[['Year','Cost'],['2025','10']]}},
+    {id:'chart_slide',title:'Measured costs',sources:['brief:test'],canvas:{id:'chart_data',type:'chart',kind:'bar',data:{categories:['North','South'],series:[{name:'Costs',values:[10,20]}]}}}
+  ];
+  await writeFile(file,JSON.stringify({version:1,title:'Example',slides}));
+  await compileCompositionFile({file,output:root});
+  const expectedDigest=(await loadCompositionProject(root)).current.sceneDigest;
+  const edits=[
+    {id:'grid_data',fields:{data:{rows:[['Year','Cost'],['2025','30']]}}},
+    {id:'chart_slide',fields:{notes:'New explanation'}},
+    {id:'chart_data',fields:{data:{source:'Survey',units:'USD',categories:['East','West'],series:[{name:'Costs',values:[null,20]}]}}}
+  ];
+  await assert.rejects(editCompositionProject({root,expectedDigest,edits}),/finite number/);
+  assert.equal((await loadCompositionProject(root)).versions.length,1);
+  edits[2].fields.data.series[0].values[0]=30;
+  await editCompositionProject({root,expectedDigest,edits});
+  const w=await loadCompositionProject(root);
+  assert.equal(w.versions.length,2);
+  assert.equal(w.composition.slides[0].canvas.rows[1][1],'30');
+  assert.equal(w.composition.slides[1].canvas.data.series[0].values[0],30);
+  assert.equal(w.composition.slides[1].notes,'New explanation');
 });

@@ -1,4 +1,5 @@
 import {validateSlideDecision} from './slide-decisions.mjs';
+import { chartPreview } from './chart-preview.mjs';
 import { digest, escape } from './common.mjs';
 
 export const defaultTheme = Object.freeze({
@@ -141,7 +142,10 @@ export function sceneFindings(scene) {
   }
   return findings;
 }
-export function renderSceneHtml(scene,{lazyImages=false}={}) {
+export function renderSceneHtml(scene, options) {
+  return sceneRenderer(scene,options).html();
+}
+export function sceneRenderer(scene,{lazyImages=false}={}) {
   validateScene(scene); const t=themeFor(scene);
   // Code runs sit in one span with the words around them, so the flex box wraps them as one line of text.
   const mono=[...new Set([t.codeFont,...codeFallback])].map(f=>`'${f}'`).join(',')+',monospace';
@@ -151,10 +155,15 @@ export function renderSceneHtml(scene,{lazyImages=false}={}) {
     if (e.type==='image') return `<img${lazyImages?' loading="lazy"':''} class="object" data-object-id="${e.id}" alt="${escape(e.alt)}" src="${escape(e.src)}" style="${box};object-fit:${e.fit??'contain'}">`;
     if (e.type==='line') return `<svg class="object" data-object-id="${e.id}" style="${box};overflow:visible" viewBox="0 0 ${e.width} ${e.height}"><defs><marker id="a-${e.id}" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="${color(e.color??'accent',t)}"/></marker></defs><line x1="${e.flipH?e.width:0}" y1="${e.flipV?e.height:0}" x2="${e.flipH?0:e.width}" y2="${e.flipV?0:e.height}" stroke="${color(e.color??'accent',t)}" stroke-width="${e.weight??2}"${e.dash?` stroke-dasharray="${e.dash==='dot'?'2 4':'8 5'}"`:''} ${e.arrow?`marker-end="url(#a-${e.id})"`:''}/></svg>`;
     if (e.type==='table') return `<table class="object" data-object-id="${e.id}" style="${box};${textStyle}">${(e.columnWidths??e.rows[0].map(()=>e.width/e.rows[0].length)).map(w=>`<col style="width:${w}px">`).join('')}${e.rows.map((row,i)=>`<tr>${row.map(c=>`<${i?'td':'th'} style="padding:${e.padding??3.6}px;color:${color(i?(e.color??'text'):(e.headerColor??e.color??'text'),t)};background:${color(i?(e.bodyFill??'background'):(e.headerFill??'muted'),t)}">${escape(c)}</${i?'td':'th'}>`).join('')}</tr>`).join('')}</table>`;
-    if (e.type==='chart') return `<div class="object chart" data-object-id="${e.id}" style="${box}"><strong>${escape(e.chartType)} chart${e.title?`: ${escape(e.title)}`:''}${e.units?` (${escape(e.units)})`:''} · native PowerPoint data</strong>${e.series.map(s=>`<p>${escape(s.name)}: ${s.values.map((v,i)=>`${escape(s.labels[i])} ${v}`).join(', ')}</p>`).join('')}<small>Chart geometry needs target-rendered review</small></div>`;
+    if (e.type === 'chart') {
+      const palette = (e.colors ?? ['accent','#14837d','#c15528','#8464c0','#d59418','#536479','#b94d7c','#54824a']).map(value => color(value,t));
+      return `<div class="object chart" data-kind="${e.chartType}" data-title="${escape(e.title ?? '')}" data-colors="${palette.join(',')}" data-ink="${t.text}" data-object-id="${e.id}" style="${box}">${chartPreview(e,palette,t.text)}</div>`;
+    }
     return `<div class="object text" data-object-id="${e.id}" style="${box};${textStyle};justify-content:${e.align==='center'?'center':e.align==='right'?'flex-end':'flex-start'};background:${e.fill?color(e.fill,t):'transparent'};${e.stroke?`border:${e.strokeWeight??1.5}px ${e.dash==='dot'?'dotted':e.dash?'dashed':'solid'} ${color(e.stroke,t)};`:''}border-radius:${shapeKinds[e.shape??'rect'][2]}">${words(e)}</div>`;
   };
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(scene.title)}</title><style>body{background:#eee;margin:20px;font-family:${JSON.stringify(t.font)},sans-serif}section{position:relative;width:${scene.canvas.width}px;height:${scene.canvas.height}px;background:${t.background};margin:20px auto;overflow:hidden;box-shadow:0 2px 8px #0002}.object{position:absolute;box-sizing:border-box}.text{white-space:pre-wrap;display:flex;align-items:center;padding:3.6px;overflow:hidden}table{border-collapse:collapse;table-layout:fixed}td,th{padding:3.6px;border:1px solid #ccc}th{background:${t.muted}}.chart{border:1px dashed #999;padding:12px;overflow:auto}</style><p>Editable scene preview. Native editor metrics, charts and template artwork require final rendered review.</p>${scene.slides.map(s=>`<section data-slide-id="${s.id}" aria-label="${escape(s.title)}">${s.elements.map(view).join('')}</section>`).join('')}</html>`;
+  const section = s => `<section data-slide-id="${s.id}" aria-label="${escape(s.title)}">${s.elements.map(view).join('')}</section>`;
+  const html = (slides = scene.slides) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(scene.title)}</title><style>body{--code-font:${mono};background:#eee;margin:20px;font-family:${JSON.stringify(t.font)},sans-serif}section{position:relative;width:${scene.canvas.width}px;height:${scene.canvas.height}px;background:${t.background};margin:20px auto;overflow:hidden;box-shadow:0 2px 8px #0002}.object{position:absolute;box-sizing:border-box}.text{white-space:pre-wrap;display:flex;align-items:center;padding:3.6px;overflow:hidden}table{border-collapse:collapse;table-layout:fixed}td,th{padding:3.6px;border:1px solid #ccc}th{background:${t.muted}}.chart{overflow:auto}.chart svg{display:block}</style><p>Editable scene preview. Native editor metrics, charts and template artwork require final rendered review.</p>${slides.map(section).join('')}</html>`;
+  return {html,section};
 }
 export function coverage(scene, required=[]) {
   validateScene(scene); const refs=new Set(scene.slides.flatMap(s=>s.sources));

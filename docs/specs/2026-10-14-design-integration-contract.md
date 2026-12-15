@@ -88,6 +88,7 @@ or reused. A runtime without `capabilities` (0.13.1 and earlier) has none of the
 | `compose-verified-critique` | Critic packet schema 2 binds the deck and each image hash; assessments answer all eight questions for every slide and give an inspection note |
 | `compose-visual-vocabulary` | Box `style: tint`, `state: muted\|struck\|failed` on a box or text, edge `style: solid\|dashed\|dotted`, edges attached to texts, labelled cards for `dependency`, supporting fills for a direction without meanings, `design.slides.fills: {tints: false}` in a brand contract, refusal of words over words and of a word wider than its line (warnings, `unverified-fit`, when measurement is estimated), and `no-meanings` and `ascii-art` findings |
 | `neutral-native-composition` | Neutral live/reading contracts and Cover/Section/Closing layouts, with the same native writer for groups, tables, routed/attached connectors and chart data |
+| `draft-feedback` | Offline drafts export and import revision-bound comments, responses and resolution status. Feedback grants no approval. |
 | `google-preview-pool` | `compose preview` and `review --renderer google` reuse a pool of Google Slides files by default, `--pool-size N` and `--new-preview-file` choose how a preview is kept, results carry `pool` with a `FILE_ID:GENERATION` receipt, a replaced receipt is refused as `preview-replaced`, and `drive pool` lists the pool ([the Google preview pool](#the-google-preview-pool-in-0160)) |
 | `owned-google-previews` | Preview creation stores ownership and remote version receipts; a stale/unowned file is refused, and an owned unchanged preview is preserved while a fresh file is created |
 | `pptx-align` | `pptx align` audits an existing deck for peers that are nearly aligned, sized or spaced, and with `--output` settles them without changing content |
@@ -111,6 +112,10 @@ or reused. A runtime without `capabilities` (0.13.1 and earlier) has none of the
 | `review-packets` | `review --output REVIEW --packets` ([every packet in one call](#every-packet-in-one-call)) |
 | `review-sources-from-slide` | A `review --assessment` check without `sources` taking its slide's ([sources from the slide](#sources-from-the-slide)) |
 | `stable-runtime` | [One runtime address](#one-runtime-address-in-0190): `runtime` from `start`, `resume`, `cached`, `version`, `doctor` and the installer is the installed pointer, and a saved task resumes on whatever is installed |
+| `studio-batch` | Studio saves multiple edits against one expected digest, with undo and redo before saving. |
+| `studio-compare` | Studio compares the draft to a local LibreOffice rendering of the verified saved PowerPoint. |
+| `studio-data` | Studio edits table cells and chart categories, series, values, units and source within existing dimensions. |
+| `studio-lazy-slides` | Studio requests slide markup on demand and loads only nearby thumbnails. |
 | `verified-draft-inspection-reuse` | Opt-in context-bound draft inspection evidence, changed/neighbor scope and explicit final consistency. |
 
 ## Proposal schema 2

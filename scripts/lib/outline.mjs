@@ -7,6 +7,7 @@ import {validateComposition,titleLines,relationNames,rhythmNames,codeFamily} fro
 import {hash,escape} from './common.mjs';
 import {internalSource,unmarkedCode} from './compose-audit.mjs';
 import {codeSpans,codeFallback} from './scene.mjs';
+import {draftFeedback} from './draft-feedback.mjs';
 import {stableRuntime} from './runtime-address.mjs';
 
 const idPattern=/^[a-zA-Z_][a-zA-Z0-9_-]{4,40}$/,kinds=['cover','section','content','closing'];
@@ -165,6 +166,7 @@ export async function draftOutline(outline,contract,{fonts}={}) {
     return `<figure id="${escape(s.id)}"><figcaption title="${escape(s.id)}"><b>Slide ${index+1}</b> ${s.kind==='content'?`${s.relation}${s.rhythm?` · ${s.rhythm}`:''} · ${count} words`:s.kind}${notes.map(f=>` <mark>${escape(f.code)}</mark>`).join('')}</figcaption><svg class="frame" viewBox="0 0 ${W} ${H}" style="width:${px(W*scale)};height:auto;max-width:100%;aspect-ratio:${W}/${H}"><foreignObject width="${W}" height="${H}"><section style="width:${px(W)};height:${px(H)}">${inner}</section></foreignObject></svg>${s.kind==='content'?`<p class="understand">${rich(s.understand)}</p>`:''}${s.notes?`<p class="notes">Notes: ${rich(s.notes)}</p>`:''}${notes.map(f=>`<p class="finding">${rich(f.detail)}</p>`).join('')}</figure>`;
   };
   const total=Object.values(checked.counts).reduce((a,b)=>a+b,0);
+  const revision=hash(JSON.stringify(outline));
   const html=`<!doctype html>${marker}<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Draft: ${escape(outline.title)}</title><style>
 body{margin:0 auto;padding:28px 20px;max-width:${px(2*W*scale+24)};background:#f4f4f4;color:#222;font:15px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
 h1{font-size:clamp(24px,3vw,36px);line-height:1.15;letter-spacing:-.035em;margin:0 0 12px}
@@ -190,7 +192,19 @@ section{font-family:${JSON.stringify(contract.design.fontFamily)},Arial,sans-ser
 .notes{color:#555;white-space:pre-wrap}.understand{font-weight:600}
 .finding{background:#fff;border-left:3px solid #222;padding:8px 12px}
 @media(max-width:660px){body{padding:16px 12px}nav:not([hidden]){position:static}figure{scroll-margin-top:12px}}
-@media print{nav:not([hidden]){display:none}body{background:#fff}main{display:block}figure{margin-bottom:20px}}
+details{margin-top:12px;font-size:14px}
+summary{cursor:pointer;font-weight:600;width:fit-content;padding:5px 0}
+textarea{display:block;width:100%;resize:vertical;box-sizing:border-box;font:inherit;border-radius:5px;border:1px solid #999;padding:10px}
+details p{color:#555;margin:5px 0}
+button{font:inherit;font-weight:600;background:#222;color:#fff;padding:8px 13px;border:0;border-radius:5px;cursor:pointer}
+button:disabled{background:#ddd;color:#555;cursor:default}
+.thread{padding:10px 14px;background:#fff;border-left:3px solid #222;margin-bottom:12px}
+.thread.resolved{border-color:#bbb;background:#f4f4f4}
+.thread p{color:#222;white-space:pre-wrap}
+.thread button,[data-import]{margin-top:6px;background:#fff;color:#222;border:1px solid #999}
+[data-import]{margin-top:0}
+[data-feedback-status]:not(:empty){margin:12px 0;padding:9px 12px;background:#fff}
+@media print{details,[data-feedback-status],[data-empty],nav:not([hidden]){display:none}body{background:#fff}main{display:block}figure{margin-bottom:20px}}
 
 footer{max-width:1180px;margin:28px auto 0;color:#777;font-size:12px}
 code{font-family:${[...new Set([codeFamily(contract),...codeFallback])].map(f=>`'${f}'`).join(',')},monospace;font-size:inherit}
@@ -199,8 +213,14 @@ code{font-family:${[...new Set([codeFamily(contract),...codeFallback])].map(f=>`
   <select aria-label="Jump to slide"><option value="">Jump to slide…</option>${outline.slides.map((s,i)=>`<option value="${i}">${i+1}. ${escape(s.title)}</option>`).join('')}</select>
   ${outline.slides.some(s=>s.notes)?'<label><input type="checkbox" data-notes checked>Speaker notes</label>':''}
   ${checked.findings.length?'<label><input type="checkbox" data-filter>Findings only</label>':''}
+  <label><input type="checkbox" data-open><span data-count>Open comments</span></label>
+  <input type="file" accept=".json,application/json" hidden>
+  <button type="button" data-import>Import feedback</button>
+  <button type="button" data-download disabled>Download feedback</button>
 </nav>
-<main>${outline.slides.map(slide).join('')}</main><footer>Draft: wording and structure only · outline ${hash(JSON.stringify(outline)).slice(0,12)}</footer><script>
+<p role="status" data-feedback-status></p>
+<p data-empty hidden>No slides match. Clear a filter to see the other slides.</p>
+<main>${outline.slides.map(slide).join('')}</main><footer>Draft: wording and structure only · outline ${revision.slice(0,12)}</footer><script>
 // Measure all overflowing shapes before writing sizes to avoid forced layout per shape.
 let shapes=Array.from(document.querySelectorAll('.fit'));
 for(let n=0;n<40&&shapes.length;n++){
@@ -212,13 +232,9 @@ for(let n=0;n<40&&shapes.length;n++){
 }
 const nav=document.querySelector('nav'),jump=nav.querySelector('select'),figures=document.querySelectorAll('figure');
 nav.hidden=false;
+(${draftFeedback.toString()})(nav,figures,'${revision}');
 nav.querySelector('[data-notes]')?.addEventListener('change',event=>{
   for(const note of document.querySelectorAll('.notes'))note.hidden=!event.target.checked;
-});
-nav.querySelector('[data-filter]')?.addEventListener('change',event=>{
-  figures.forEach((figure,i)=>{
-    figure.hidden=jump.options[i+1].hidden=event.target.checked&&!figure.querySelector('.finding');
-  });
 });
 jump.onchange=()=>{
   if(jump.value==='')return;

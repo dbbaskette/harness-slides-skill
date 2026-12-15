@@ -1,51 +1,271 @@
 <style>
 html,body{width:100%;height:100%;overflow:hidden;margin:0;background:transparent}
+body:not(.overview) .paper{display:contents}
 body>p,section:not(.active){display:none}
 section{position:absolute;top:50%;left:50%;margin:0;box-shadow:0 1px 4px #18294820,0 12px 30px #18294814}
 .object{cursor:pointer}
 .object:hover,.object:focus-visible,.object.selected{outline:var(--ring) solid #5641d2;outline-offset:calc(-1 * var(--ring))}
 .object:hover:not(.selected){outline-style:dashed}
 .object:focus-visible{outline-color:#c54c00}
+.movable .selected{cursor:move;touch-action:none;user-select:none}
+.overview{overflow:auto;display:grid;align-content:start;grid-template-columns:repeat(auto-fill,minmax(min(100%,235px),1fr));gap:26px 18px;padding:16px 12px;box-sizing:border-box}
+.overview article{min-width:0;cursor:pointer}
+.overview .paper{position:relative;background:#fff;overflow:hidden;box-shadow:0 2px 6px #17233f20}
+.overview [aria-current=true] .paper, .overview article:is(:hover,:focus-visible) .paper{outline:3px solid #5945d3;outline-offset:2px}
+.overview section{display:block;top:0;left:0;transform-origin:0 0;pointer-events:none;box-shadow:none}
+.overview .object{outline:none}
+.overview .caption{display:flex;gap:9px;color:#1e2845;font:550 13px/1.4 system-ui;margin-top:10px}
+.caption b{color:#5945d3}
+.caption span{display:-webkit-box;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#empty{grid-column:1/-1;color:#3b4663;font:15px/1.5 system-ui;text-align:center;margin:50px 0}
 </style>
 <script>
-const slides = document.querySelectorAll('section');
-let active, selected;
+/*CODE_SPANS*/
+/*CHART*/
+const tell = message => parent.postMessage(message, '*');
+const first = document.querySelector('section');
+const width = parseFloat(getComputedStyle(first).width), height = parseFloat(getComputedStyle(first).height);
+const empty = document.createElement('div');
+empty.id = 'empty';
+empty.hidden = true;
+empty.setAttribute('role','status');
+empty.textContent = 'No matching slides. Try a shorter phrase or clear the search.';
+document.body.append(empty);
+const cards = [], patches = new Map(), originals = new WeakMap();
+let current, selected, overview = false, scale = 1, drag, selection, zoom;
+function makeCard(label,index) {
+  const card = document.createElement('article'), paper = document.createElement('div');
+  const caption = document.createElement('div'), number = document.createElement('b'), title = document.createElement('span');
+  paper.className = 'paper';
+  paper.style.aspectRatio = width + '/' + height;
+  number.textContent = index + 1;
+  title.textContent = label;
+  caption.className = 'caption';
+  caption.append(number,title);
+  card.append(paper);
+  card.dataset.index = index;
+  card.onclick = () => { if (overview) tell({jump:index}); };
+  card.onkeydown = event => {
+    if (overview && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); tell({jump:index}); }
+  };
+  const item = {card,paper,caption,title,index};
+  cards.push(item);
+  return item;
+}
 function fit() {
-  if (!active) return;
-  const scale = Math.min((innerWidth - 24) / active.offsetWidth, (innerHeight - 32) / active.offsetHeight);
-  active.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
-  active.style.setProperty('--ring', 2 / scale + 'px');
+  if (overview) {
+    const sample = cards.find(item => !item.card.hidden);
+    if (!sample) return;
+    zoom = sample.paper.clientWidth / width;
+    for (const {slide} of mounted) slide.style.transform = 'scale(' + zoom + ')';
+  } else if (current?.slide) {
+    scale = Math.max(.01, Math.min((innerWidth - 28) / width, (innerHeight - 36) / height));
+    current.slide.style.transform = 'translate(-50%,-50%) scale(' + scale + ')';
+    current.slide.style.setProperty('--ring', 2 / scale + 'px');
+  }
 }
 addEventListener('resize', fit);
+const mounted = new Set();
+function unmount(item) {
+  if (!item.slide) return;
+  mounted.delete(item);
+  item.slide.remove();
+  item.slide = null;
+  item.objects = null;
+}
+function selectObject() {
+  const target = overview ? null : current?.objects?.get(selection);
+  if (selected === target) return;
+  selected?.classList.remove('selected');
+  drag = null;
+  selected = target;
+  selected?.classList.add('selected');
+}
+function apply(node, fields = {}) {
+  if (!node) return;
+  if (!originals.has(node)) originals.set(node,{style:node.style.cssText,content:node.innerHTML});
+  const original = originals.get(node);
+  node.style.cssText = original.style;
+  for (const [key, prop] of [['x','left'],['y','top'],['width','width'],['height','height']]) {
+    if (Number.isFinite(fields[key])) node.style[prop] = fields[key] + 'px';
+  }
+  if (fields.text !== undefined) {
+    const {text,code} = codeSpans(fields.text);
+    const span = document.createElement('span');
+    let start = 0;
+    for (const [a,b] of code) {
+      const run = document.createElement('code');
+      run.textContent = text.slice(a,b);
+      run.style.fontFamily = 'var(--code-font)';
+      span.append(text.slice(start,a),run);
+      start = b;
+    }
+    span.append(text.slice(start));
+    node.replaceChildren(span);
+  } else if (fields.data?.rows) {
+    fields.data.rows.forEach((row,i)=>row.forEach((v,j)=>{node.rows[i].cells[j].textContent=v;}));
+  } else if (fields.data?.series) {
+    const {series,categories,units} = fields.data;
+    const e = {chartType:node.dataset.kind,title:node.dataset.title,units,width:parseFloat(node.style.width),height:parseFloat(node.style.height),
+      series:series.map(({name,values})=>({name,labels:categories,values}))};
+    node.innerHTML = chartPreview(e,node.dataset.colors.split(','),node.dataset.ink);
+  } else if (original.changed) node.innerHTML = original.content;
+  original.changed = fields.text !== undefined || !!fields.data;
+  if (node === selected && node.classList.contains('text')) tell({id:node.dataset.objectId,overflow:node.scrollHeight>node.clientHeight+1 || node.scrollWidth>node.clientWidth+1});
+}
+function mount(item,slide) {
+  item.paper.replaceChildren(slide);
+  item.slide = slide;
+  mounted.add(item);
+  item.objects = new Map();
+  for (const node of slide.querySelectorAll('[data-object-id]')) {
+    const id = node.dataset.objectId;
+    item.objects.set(id,node);
+    node.tabIndex = 0;
+    node.setAttribute('role','button');
+    if (!node.textContent.trim()) node.setAttribute('aria-label', node.alt || id);
+    if (patches.has(id)) apply(node,patches.get(id));
+  }
+  slide.inert = overview;
+  if (overview) slide.style.transform = 'scale(' + zoom + ')';
+  else if (item === current) activate();
+}
+function activate() {
+  current.slide.inert = false;
+  current.slide.classList.add('active');
+  fit();
+  selectObject();
+}
+function need(items) {
+  const pages = [];
+  for (const item of items) {
+    if (!item.slide && !item.loading) {
+      item.loading = true;
+      pages.push(item.index);
+    }
+  }
+  if (pages.length) tell({pages});
+}
+const observer = new IntersectionObserver(entries=>{
+  if (!overview) return;
+  const visible = [];
+  for (const entry of entries) {
+    const item = cards[entry.target.dataset.index];
+    item.visible = entry.isIntersecting && !item.card.hidden;
+    if (item.visible) visible.push(item);
+    else if (item !== current) unmount(item);
+  }
+  need(visible);
+},{rootMargin:'240px 0px'});
+function browse(data, entering) {
+  const matches = new Set(data.matches);
+  const fragment = document.createDocumentFragment();
+  for (const item of cards) {
+    const {card,caption,index,slide,title} = item;
+    card.hidden = !matches.has(index);
+    if (!entering) continue;
+    if (data.titles) title.textContent = data.titles[index];
+    card.append(caption);
+    card.setAttribute('aria-current', String(index === data.index));
+    card.setAttribute('role','button');
+    card.tabIndex = 0;
+    if (slide) slide.inert = true;
+    fragment.append(card);
+    observer.observe(card);
+  }
+  if (entering) document.body.insertBefore(fragment,empty);
+  empty.hidden = !!matches.size;
+  fit();
+  if (entering) current.card.scrollIntoView({block:'nearest'});
+  else document.body.scrollTop = 0;
+}
 addEventListener('message', event => {
   if (event.source !== parent) return;
-  const slide = slides[event.data?.index];
-  if (!slide) return;
-  if (slide !== active) {
-    active?.classList.remove('active');
-    active = slide;
-    active.classList.add('active');
-    for (const node of active.querySelectorAll('[data-object-id]')) {
-      node.tabIndex = 0;
-      node.setAttribute('role', 'button');
-      if (!node.textContent.trim()) node.setAttribute('aria-label', node.alt || node.dataset.objectId);
-    }
-    fit();
+  const data = event.data;
+  if (data?.init) {
+    data.init.forEach(makeCard);
+    mount(cards[0],first);
+    return;
   }
-  selected?.classList.remove('selected');
-  selected = Array.from(active.children).find(node => node.dataset.objectId === event.data.select);
-  selected?.classList.add('selected');
+  if (!cards.length) return;
+  if (data?.pages) {
+    for (const [index,html] of data.pages) {
+      const item = cards[index];
+      item.loading = false;
+      if (item !== current && !(overview && item.visible)) continue;
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      mount(item,template.content.firstElementChild);
+    }
+    return;
+  }
+  if (data?.patch) {
+    const {id,index,fields} = data.patch;
+    if (fields) patches.set(id,fields);
+    else patches.delete(id);
+    apply(cards[index].objects?.get(id),fields);
+    return;
+  }
+  if (!cards[data?.index]) return;
+  const wasOverview = overview;
+  overview = !!data.matches;
+  document.body.classList.toggle('overview',overview);
+  document.body.classList.toggle('movable',!!data.movable && !overview);
+  current = cards[data.index];
+  selection = data.select;
+  selectObject();
+  if (overview) return browse(data,!wasOverview);
+  if (wasOverview) {
+    observer.disconnect();
+    empty.hidden = true;
+    for (const item of cards) {
+      item.visible = false;
+      item.caption.remove();
+      item.card.hidden = false;
+      for (const attr of ['role','tabindex','aria-current']) item.card.removeAttribute(attr);
+      item.card.remove();
+    }
+    document.body.scrollTop = 0;
+  }
+  for (const item of mounted) if (item !== current) { item.card.remove(); unmount(item); }
+  if (!current.card.isConnected) document.body.insertBefore(current.card,empty);
+  if (current.slide) activate();
+  else need([current]);
 });
 function pick(event) {
+  if (overview) return;
   const node = event.target.closest('[data-object-id]');
-  if (node) parent.postMessage({object:node.dataset.objectId}, '*');
+  if (node) tell({object:node.dataset.objectId});
 }
 document.addEventListener('click', pick);
+// Move only the selected object. The inspector owns the pending change and the
+// server validates the final geometry against the same scene digest on save.
+document.addEventListener('pointerdown', event => {
+  if (!selected || !selected.contains(event.target) || !document.body.classList.contains('movable') || event.button !== 0) return;
+  event.preventDefault();
+  tell({dragStart:true});
+  selected.setPointerCapture(event.pointerId);
+  drag = {pointer:event.pointerId, x:event.clientX, y:event.clientY, left:parseFloat(selected.style.left), top:parseFloat(selected.style.top)};
+});
+document.addEventListener('pointermove', event => {
+  if (!drag || event.pointerId !== drag.pointer) return;
+  const clamp = (n,max) => Math.min(Math.max(0, Math.round(n*10)/10), max);
+  const x = clamp(drag.left + (event.clientX-drag.x)/scale, width-parseFloat(selected.style.width));
+  const y = clamp(drag.top + (event.clientY-drag.y)/scale, height-parseFloat(selected.style.height));
+  tell({move:selected.dataset.objectId, x, y});
+});
+for (const type of ['pointerup','pointercancel','lostpointercapture']) document.addEventListener(type, () => { drag = null; });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Enter' || event.key === ' ') {
+  if ((event.ctrlKey || event.metaKey) && ['z','y'].includes(event.key.toLowerCase())) {
+    event.preventDefault();
+    tell({shortcut:event.shiftKey || event.key.toLowerCase()==='y' ? 'redo' : 'undo'});
+  } else if (!overview && (event.key === 'Enter' || event.key === ' ')) {
     event.preventDefault();
     pick(event);
+  } else if (['Escape','PageUp','PageDown','/'].includes(event.key) || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's')) {
+    event.preventDefault();
+    tell({shortcut:event.key.toLowerCase()});
   }
 });
-parent.postMessage({ready:true}, '*');
+tell({ready:true});
 </script>

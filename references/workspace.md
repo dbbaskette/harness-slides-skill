@@ -7,8 +7,8 @@ outline, immutable composition versions, builds, previews, review locations and
 remote preview IDs. `workspace status`, `history`, `build` and `restore` work
 with either project kind.
 
-Composition studio edits change source text and recompile it, preserving native
-grouping and connector semantics. Geometry controls are disabled for these
+Composition edits recompile source text, notes, tables and charts while
+preserving groups and connectors. Geometry controls are disabled for these
 projects; ask the agent to change the source layout. Restoring recompiles the
 saved source as a new version, without transferring review or user acceptance.
 Keep the entire project folder when moving/resuming. Older compiled folders need
@@ -28,18 +28,21 @@ node scripts/harness-slides.mjs workspace status --project DIR
 node scripts/harness-slides.mjs studio --project DIR
 ```
 
-Open the loopback URL. Jump by title or step through slides. Select an
+Open the loopback URL. Press / to search slides and notes. Check
+notes coverage and rehearsal time under All slides. Select an
 object on the slide or in the list, including thin lines and hidden objects.
-Save with the button or Cmd/Ctrl+S. Save or discard before switching, building
-or restoring. On stale state, copy any unsaved words before reloading.
+Drag scene objects or edit text, notes and data across slides. Use Cmd/Ctrl+Z
+and Shift+Cmd/Ctrl+Z for undo and redo. Cmd/Ctrl+S saves one version.
+Save or discard before downloading or restoring. Compare renders the saved
+PowerPoint with LibreOffice beside the live draft. Keep final review separate. On stale state, copy any unsaved words before reloading.
 The agent can still use CLI save with the expected digest. Use native editing
 for brand-only work and polish. Redesign keeps text and slide order.
 A studio that reuses earlier slide inspections follows [inspection reuse](review-reuse.md).
 
 The server binds to 127.0.0.1, uses a random workspace URL, checks Host and Origin,
 and accepts bounded JSON operations. It does not expose arbitrary file reads or
-shell execution. The studio's previews approximate native metrics; charts show
-their data contract until target rendering is available.
+shell execution. Download draft checks the current PowerPoint build and digest.
+Browser typography and charts are approximate. Inspect the native render.
 
 Builds also write quality reports. Compiled workspaces pin the design report
 through `workspace init --design-report FILE` and require current structured

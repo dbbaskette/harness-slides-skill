@@ -50,11 +50,19 @@ async function cacheFor(project, config, create = false) {
 }
 // Belt and braces: the repository is created fresh for each check, so its own config is already this helper's.
 const gitOptions = ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'protocol.allow=never', 'protocol.https.allow=always', 'protocol.file.allow=always'].flatMap(setting => ['-c', setting]);
-async function git(repository, ...args) {
+const git = (repository, ...args) => runGit(repository, args);
+async function runGit(repository, args, input) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
   Object.assign(env, { GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' });
   try {
-    return (await exec('git', ['--git-dir=' + repository, '--no-replace-objects', ...gitOptions, ...args], { env, timeout: 45000, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' })).stdout;
+    const processResult = exec('git', ['--git-dir=' + repository, '--no-replace-objects', ...gitOptions, ...args], { env, timeout: 45000, maxBuffer: 16 * 1024 * 1024, encoding: 'buffer' });
+    if (input !== undefined) {
+      const stream = processResult.child.stdin;
+      // A child that exits early can close stdin. Its exit and output are checked below.
+      stream.on('error', () => {});
+      stream.end(input);
+    }
+    return (await processResult).stdout;
   } catch { throw new Error('Guidance fetch failed. Check Git and network access; existing work can resume its saved task.'); }
 }
 function version(value) {
@@ -78,12 +86,34 @@ async function runtimeHashes(runtime) {
   await walk('scripts'); await walk('package.json'); await walk('package-lock.json');
   return hashes;
 }
-async function blob(repository, id, size) {
+function checkSize(size) {
   if (!Number.isSafeInteger(size) || size < 0 || size > 1024 * 1024) throw new Error('Guidance file exceeds size limit.');
+}
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+async function blob(repository, id, size) {
+  checkSize(size);
   const bytes = await git(repository, 'cat-file', 'blob', id);
   if (bytes.length !== size) throw new Error('Guidance blob size mismatch.');
-  new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  utf8.decode(bytes);
   return bytes;
+}
+// One process for the allowlisted files. Frame by byte count, never by newlines
+// inside a blob. Check every response against the trusted tree before writing.
+async function readBlobs(repository, selected) {
+  const input = selected.map(({id}) => id + '\n').join('');
+  const data = await runGit(repository, ['cat-file', '--batch'], input);
+  let offset = 0;
+  for (const item of selected) {
+    const header = Buffer.from(item.id + ' blob ' + item.size + '\n');
+    if (!data.subarray(offset, offset + header.length).equals(header)) throw new Error('Unexpected guidance blob.');
+    offset += header.length;
+    const bytes = data.subarray(offset, offset + item.size);
+    offset += item.size;
+    if (data[offset++] !== 10) throw new Error('Guidance blob size mismatch.');
+    utf8.decode(bytes);
+    item.read = () => bytes;
+  }
+  if (offset !== data.length) throw new Error('Unexpected guidance data.');
 }
 async function tree(repository, commit) {
   return (await git(repository, 'ls-tree', '-r', '-l', '-z', commit)).toString('utf8').split('\0').filter(Boolean).map(line => {
@@ -252,8 +282,7 @@ async function onlineGuidance(cache, config, source, saved) {
   let minimum = needs;
   const behind = newer(needs, config.version);
   if (behind) ({ commit, listing, minimum } = await lastCompatible(repository, source, commit, listing, config, needs));
-  for (const item of listing) item.read = () => blob(repository, item.id, item.size);
-  return { commit, listing, minimum, needs, behind, latest };
+  return { commit, listing, minimum, needs, behind, latest, repository };
 }
 
 async function sync({ project, runtime = root, source, fromDir, task, cached = false }) {
@@ -298,6 +327,7 @@ async function sync({ project, runtime = root, source, fromDir, task, cached = f
       const selected = listing.filter(item => allowed(item.name));
       if (!selected.some(item => item.name === 'SKILL.md') || selected.length > 500 || selected.reduce((n, item) => n + item.size, 0) > 8 * 1024 * 1024) throw new Error('Guidance inventory is missing or too large.');
       for (const item of selected) {
+        checkSize(item.size);
         if (!validPath(item.name) || item.mode !== '100644' || item.type !== 'blob') throw new Error('Guidance must contain regular non-executable files only.');
       }
       const bundled = fromDir !== undefined;
@@ -317,6 +347,7 @@ async function sync({ project, runtime = root, source, fromDir, task, cached = f
           if (bundled ? sha(await item.read()) !== saved.pin.files[item.name] : saved.objects.get(item.name) !== item.id) throw mismatch;
         }
       } else {
+        if (!bundled) await readBlobs(next.repository, selected);
         await directory(tasks);
         snapshot = await writeSnapshot(tasks, result.task, saved, selected, {
           schema: 1, skill: config.skill, repository: config.repository, revision: commit, task: result.task,
