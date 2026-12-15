@@ -2,7 +2,7 @@
 
 GitHub Releases lists what is published; `package.json` gives the version on `main`.
 Notes for tagged versions are in [releases/](releases/), for example
-[1.7.1](releases/v1.7.1.md), [1.7.0](releases/v1.7.0.md), [1.6.4](releases/v1.6.4.md), [1.6.3](releases/v1.6.3.md), [1.6.2](releases/v1.6.2.md), [1.6.1](releases/v1.6.1.md), [1.6.0](releases/v1.6.0.md) and [0.19.0](releases/v0.19.0.md).
+[1.9.0](releases/v1.9.0.md), [1.7.1](releases/v1.7.1.md), [1.7.0](releases/v1.7.0.md), [1.6.4](releases/v1.6.4.md), [1.6.3](releases/v1.6.3.md), [1.6.2](releases/v1.6.2.md), [1.6.1](releases/v1.6.1.md), [1.6.0](releases/v1.6.0.md) and [0.19.0](releases/v0.19.0.md).
 
 GitHub Releases and immutable `v<package-version>` tags identify supported runtime
 code. The release ZIP contains the exact tagged source and installer; its SHA-256
@@ -94,7 +94,7 @@ workspace history selector.
    ```
 
 6. Extract into disposable state. Verify package version, compare file hashes
-   against the tagged tree, run the archive's installer with disposable home and
+   against the tagged tree (`docs/archive` is left out of the ZIP on purpose), run the archive's installer with disposable home and
    shared paths, and check `--version` and `version` from that installed runtime.
    Install an earlier release into the same disposable paths first, so the check
    covers the update: one folder left under `versions/` and the skill links on
@@ -102,6 +102,42 @@ workspace history selector.
 7. Create the release at the explicit verified commit with its ZIP/checksum and
    concise changes, validation and known limitations. Inspect the published tag,
    target commit and asset metadata; download the asset and verify its checksum.
+
+### The macOS zip
+
+The zip for colleagues (`tools/bundle-macos/`) holds private brand assets: it is
+never a GitHub release asset, and it is shared inside the company only. Build it
+after step 4, from the merged commit, with a version nobody has a zip of:
+
+1. Set `HARNESS_BRAND_VERSION` and `HARNESS_BRAND_COMMIT` in
+   `tools/bundle-macos/versions.env` to the Harness Brand release to ship, and
+   `wheels.txt` when its requirements changed. These belong in the release's PR.
+2. On an Apple Silicon Mac, in a clean checkout of the merged commit:
+
+   ```sh
+   node tools/bundle-macos/build.mjs
+   ```
+
+   It stops when the pins do not match, when `dist/` already holds a different zip
+   of this version, or when the zip's own installer and uninstaller do not work in a
+   temporary home.
+3. Check the zip and note its commit, and Harness Brand's:
+
+   ```sh
+   cd dist && shasum -a 256 -c harness-slides-macos-arm64-VERSION.zip.sha256
+   unzip -p harness-slides-macos-arm64-VERSION.zip '*/payload/bundle.json' | grep -E '"(version|commit)"'
+   ```
+
+4. Unzip it and install over the version colleagues have now, in a second macOS
+   user account; sign in to Google there and make one deck.
+5. Upload the zip, put its link in `dist/Harness Slides VERSION - install
+   instructions.txt` (the checksum is already there), and send that file. Download
+   the zip once from the link and compare its checksum.
+
+A zip that was handed out is never rebuilt under the same version: fix, raise the
+version and build again.
+
+### Installing a release
 
 Install/update from the selected release using its trusted shell installer. It
 verifies and stages the new version, points `<shared>/current` at it in one

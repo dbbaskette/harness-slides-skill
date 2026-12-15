@@ -1,9 +1,8 @@
 // Render the exact verified PPTX in temporary storage. Never touch the review
 // directory or mint a receipt. Keep a bounded set of pages for this server.
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {tmpdir} from 'node:os';
-import {hash} from './common.mjs';
+import {dropTemporary,hash,temporaryFolder} from './common.mjs';
 import {renderPptx} from './slide-review.mjs';
 
 export function comparisonRenderer() {
@@ -18,7 +17,7 @@ export function comparisonRenderer() {
       if (rendering) throw new Error('A comparison is rendering. Try again shortly.');
     }
     rendering = (async()=>{
-      const output = await mkdtemp(join(tmpdir(),'slides-compare-'));
+      const output = await temporaryFolder('slides-compare-');
       try {
         const file = join(output,'snapshot.pptx');
         await writeFile(file, bytes, {mode:0o600});
@@ -31,7 +30,7 @@ export function comparisonRenderer() {
       } catch (error) {
         if (error.code === 'ENOENT') throw new Error('Local comparison needs LibreOffice and Poppler. Check the installation with doctor.');
         throw error;
-      } finally { await rm(output,{recursive:true,force:true}); }
+      } finally { await dropTemporary(output); }
     })();
     try { return await rendering; } finally { rendering = null; }
   };

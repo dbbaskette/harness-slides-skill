@@ -48,6 +48,8 @@ say() { printf '%s\n' "$*"; }
 # A heading on screen; the log keeps it as the step a failure summary names.
 step() { current_step="$*"; printf '\n==> %s\n' "$*"; }
 die() { fail_why="$*"; printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+# A stop that is no failure: a question answered no, or something to settle first. Said as it is, with no report to send.
+refuse() { declined=1; fail_why="$*"; printf '%s\n' "$*" >&2; exit 1; }
 
 # ---- The run's log ------------------------------------------------------------------------------------------------
 # Every run writes ~/Library/Logs/Harness Slides/install-<time>.log (--diagnose: diagnose-<time>.log), folder 700 and
@@ -64,7 +66,7 @@ die() { fail_why="$*"; printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 # output and the log, whose path is copied to the clipboard. The EXIT trap is log_finish: the cleanup and rollback
 # handlers of the steps below are set as exit_hook, which it runs first.
 log_dir="${HOME:-}/Library/Logs/Harness Slides"
-log_file="" log_shown="" log_home_real="" log_on=0 log_pid="" current_step="Starting" fail_why="" exit_hook=""
+log_file="" log_shown="" log_home_real="" log_on=0 log_pid="" current_step="Starting" fail_why="" exit_hook="" declined=0
 err_cmd="" err_status="" err_line=""
 log_perl() {
   cat <<'PERL'
@@ -247,6 +249,10 @@ log_finish() {
     fi
     exit 0
   fi
+  if [ "$declined" = 1 ]; then
+    if [ -n "$log_file" ]; then printf '\nLog: %s\n' "$log_shown"; fi
+    exit "$status"
+  fi
   # The die message is the Error line already.
   lines="$( [ -n "$log_file" ] && log_tail | grep -vxF -- "ERROR: $(printf '%s' "$fail_why" | log_redact)" | sed 's/^/  /' )"
   if [ -n "$log_file" ]; then log_clip && clip=" (copied to the clipboard)"; fi
@@ -397,12 +403,12 @@ fi
 [ "$(uname -s)" = Darwin ] || die "This bundle is for macOS only."
 arch="$(uname -m)"
 if [ "$diagnose" != 1 ] && [ "$arch" != arm64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
-  die "This bundle is for Apple Silicon (arm64) Macs only; this Mac reports $arch."
+  refuse "This bundle is for Apple Silicon (arm64) Macs only; this Mac reports $arch."
 fi
 # The bundled tools are built for macOS 15 or later (MIN_MACOS in build.mjs). Uninstalling works on any version.
 macos="$(sw_vers -productVersion 2>/dev/null || echo 0)"
 if [ "$uninstall" != 1 ] && [ "$diagnose" != 1 ] && [ "${macos%%.*}" -lt 15 ] 2>/dev/null; then
-  die "This bundle needs macOS 15 (Sequoia) or later; this Mac has macOS $macos. Update macOS in System Settings > General > Software Update, then run ./install.sh again."
+  refuse "This bundle needs macOS 15 (Sequoia) or later; this Mac has macOS $macos. Update macOS in System Settings > General > Software Update, then run ./install.sh again."
 fi
 [ -n "${HOME:-}" ] && [ -d "$HOME" ] || die "HOME is not set to a folder."
 
@@ -439,6 +445,12 @@ if lost: sys.exit(", ".join(lost))' "$hb_current/rebrand/scripts"
 }
 record_dir="$parent/.Harness Slides Bundle.record"
 state_file="$record_dir/install-state"
+# The brand files the last install put in brands/, with their sha256: anything else there is a person's.
+brand_record="$record_dir/brands.sha256"
+payload="$here/payload"
+# Where files a person made or changed go when the folder they are in is replaced or removed. Never deleted from here.
+kept_root="$HOME/Harness Slides kept files"
+kept_here="$kept_root/$(date '+%Y-%m-%d %H.%M.%S')"
 # A copy of a Harness Brand that was installed before the bundle, put back on uninstall.
 hb_saved="$record_dir/harness-brand-before"
 codex_home="${CODEX_HOME:-$HOME/.codex}"
@@ -448,6 +460,12 @@ if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "$CLAUDE_CONFIG_DIR/skills" != "$HOME/.c
 maybe_created=("$HOME/.claude/skills" "$HOME/.claude" "$codex_home/skills" "$codex_home" "$config_home/harness-brand" "$config_home")
 hb_reinstall_hint="node \"$hb_current/scripts/install-mac.mjs\" --yes"
 tab="$(printf '\t')"
+
+# Whether someone has signed in with the Google Cloud CLI whose settings folder is $1.
+gcloud_signed_in() {
+  local dir="$1"
+  [ -e "$dir/credentials.db" ] || [ -e "$dir/access_tokens.db" ] || [ -e "$dir/legacy_credentials" ] || [ -e "$dir/application_default_credentials.json" ]
+}
 
 # ---- --diagnose: a report for whoever supports this install. It changes nothing ------------------------------------
 # The header facts, then the installed bundle's own checks: its bundle.json, each tool, harness-slides version and
@@ -499,7 +517,10 @@ EOF
   printf 'Claude Code skill link %s: %s\n' "$link" "$(if [ -L "$link" ]; then readlink "$link"; elif [ -e "$link" ]; then echo 'a folder or file, not a link'; else echo none; fi)"
   if [ "$(link_target_now)" != "$runtime" ]; then diag_problem "$link does not lead to this bundle's runtime"; fi
 
-  work="$(mktemp -d "${TMPDIR:-/tmp}/harness-slides-diagnose.XXXXXX")" || work=/tmp
+  if ! work="$(mktemp -d "${TMPDIR:-/tmp}/harness-slides-diagnose.XXXXXX")"; then
+    diag_problem "Could not make a temporary folder in ${TMPDIR:-/tmp}, so the tools were not checked"; return
+  fi
+  diag_work="$work"
   gcfg="$work/gcloud-settings"; mkdir -p "$gcfg"
   greal="${CLOUDSDK_CONFIG:-$config_home/gcloud}"
   cd "$work" || true
@@ -560,17 +581,18 @@ let text = ""; process.stdin.on("data", d => text += d).on("end", () => {
   fi
 
   printf '\n== Google Cloud CLI sign-in\n'
-  # Asked of a private copy of its settings folder (removed below): gcloud writes into the folder it is given.
-  if [ -d "$greal" ] && ditto "$greal" "$work/gcloud-copy" 2>/dev/null; then
-    out="$(env CLOUDSDK_CONFIG="$work/gcloud-copy" "$bin/gcloud" auth list --format='value(account)' 2>/dev/null)" && rc=0 || rc=$?
-    n="$(printf '%s\n' "$out" | grep -c . || true)"
-    out=""
-    printf '  gcloud auth list: exit %s; signed in: %s\n' "$rc" "$([ "$n" -gt 0 ] && echo "yes ($n account(s); names not logged)" || echo no)"
-    diag_sum "Google sign-in: $([ "$n" -gt 0 ] && echo yes || echo no)"
-  else
-    printf '  no readable settings folder (%s): signed in: no\n' "$greal"
-    diag_sum "Google sign-in: no"
-  fi
+  # Counted in its settings folder, opened read-only: no credential is read or copied, and gcloud itself, which writes
+  # into the folder it is given, is not asked.
+  n="$("$dest/vendor/python/bin/python3" -B -c '
+import sqlite3, sys, urllib.parse
+print(sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro&immutable=1", uri=True).execute("select count(*) from credentials").fetchone()[0])' "$greal/credentials.db" 2>/dev/null)"
+  case "$n" in
+    ''|*[!0-9]*) if gcloud_signed_in "$greal"; then out="yes (credential files present)"; else out=no; fi ;;
+    0) out=no ;;
+    *) out="yes ($n account(s); names not logged)" ;;
+  esac
+  printf '  settings folder %s: signed in: %s\n' "$greal" "$out"
+  diag_sum "Google sign-in: ${out%% *}"
 
   printf '\n== Imports\n'
   ( cd "$dest/runtime" && diag_run "node runtime packages" "$bin/node" --input-type=module -e '
@@ -590,17 +612,22 @@ console.log(deps.join(", "));' ) || bad="$bad node-imports"
   fi
   case "$bad" in *imports*|*venv*) diag_problem "Imports that fail:$(printf '%s' "$bad" | tr ' ' '\n' | grep -E 'imports|venv' | tr '\n' ' ')" ;; esac
   cd / || true
-  rm -rf "$work"
 }
+# The temporary files of a --diagnose, removed however it ends.
+diag_work="" diag_raw=""
+diag_cleanup() { if [ -n "$diag_work" ]; then rm -rf "${diag_work:?}"; fi; if [ -n "$diag_raw" ]; then rm -f "$diag_raw"; fi; }
 # Where ~/.claude/skills/harness-slides leads now (empty when it is no link).
 link_target_now() { if [ -L "$link" ]; then readlink "$link"; fi; }
 run_diagnose() {
   local raw t latest
   set +eu
   trap - ERR
+  trap diag_cleanup EXIT
+  trap 'exit 130' INT TERM
   say "Harness Slides diagnose: collecting facts about this Mac and the install (nothing is changed)..."
   if log_start diagnose; then raw="$(mktemp "$log_dir/.diagnose.XXXXXX" 2>/dev/null)"; fi
   [ -n "$raw" ] || raw="$(mktemp "${TMPDIR:-/tmp}/harness-slides-diagnose.XXXXXX")"
+  diag_raw="$raw"
   { log_facts_system; printf '\n'; log_facts_installs; diag_report; } > "$raw" 2>&1 < /dev/null
   latest="$(ls -1 "$log_dir" 2>/dev/null | grep -E '^install-[0-9]{8}-[0-9]{6}(-[0-9]+)?\.log$' | sort | tail -1)"
   if [ -n "$log_file" ]; then
@@ -609,7 +636,6 @@ run_diagnose() {
     say "Could not write a log in $(tilde "$log_dir"), so the report follows here; copy it from this window."
     log_redact < "$raw"
   fi
-  rm -f "$raw"
   say ""
   printf '%s\n' "$diag_summary" | sed '/^$/d' | log_redact
   if [ -n "$diag_problems" ]; then printf 'Problems found:%s\n' "$diag_problems" | log_redact; else say "Problems found: none"; fi
@@ -715,8 +741,9 @@ link_state() {
 }
 
 # An earlier Harness Slides that this bundle replaces: the repository installer's shared runtime, and harness-slides
-# skill entries that link into it or are copied harness-slides skill folders, in any agent's skills folder. They hold
-# only installed program files (previews, the Drive preview pool and image settings live elsewhere and are kept).
+# skill entries that link into it or are harness-slides skill folders, in any agent's skills folder. The shared runtime
+# goes to the Trash (previews, the Drive preview pool and image settings live elsewhere and are kept); a skill folder may
+# hold someone's work, so it is moved aside whole. A Git checkout is never taken for an installed copy.
 old_shared="$parent/Harness Slides"
 old_skill_dirs="$HOME/.claude/skills
 $HOME/.agents/skills
@@ -729,7 +756,7 @@ is_old_slides() {
     case "$target" in "$old_shared"|"$old_shared"/*) return 0 ;; esac
     return 1
   fi
-  [ -d "$item" ] && [ -f "$item/SKILL.md" ] && grep -q '^name: *harness-slides *$' "$item/SKILL.md"
+  [ -d "$item" ] && [ ! -e "$item/.git" ] && [ -f "$item/SKILL.md" ] && grep -q '^name: *harness-slides *$' "$item/SKILL.md"
 }
 # Newline-separated, so an empty list is safe under set -u in macOS's bash 3.2.
 old_slides_items() {
@@ -740,14 +767,79 @@ old_slides_items() {
   done <<< "$old_skill_dirs"
   if [ -e "$old_shared" ] || [ -L "$old_shared" ]; then printf '%s\n' "$old_shared"; fi
 }
-# Moves one item to the Trash under a name that says where it came from; links are just removed (they hold nothing).
-# If the Trash cannot be written, the item is deleted: it holds only installed program files.
-trash_old() {
+# What was moved aside for a person, for the summary at the end: "  - <where>: <what>" lines.
+kept_list=""
+# Puts $1 in this run's kept folder as $2: moved, or with "copy" copied. False, with $1 as it was, when it cannot be.
+keep_file() {
+  local to="$kept_here/$2"
+  [ ! -e "$to" ] && mkdir -p "$(dirname "$to")" 2>/dev/null || return 1
+  if [ "${3:-}" = copy ]; then cp -pPR "$1" "$to"; else mv "$1" "$to"; fi
+}
+kept() { kept_list="$kept_list
+  - $1"; }
+print_kept() { if [ -n "$kept_list" ]; then printf '\nKept for you:%s\n' "$kept_list"; fi; }
+
+# Replaces one item of an earlier install: the shared runtime goes to the Trash (or, when that cannot be written, is kept
+# aside); in a skills folder, a link is pointed at this bundle and a folder is kept aside with such a link in its place.
+replace_old() {
   local item="$1" name
-  if [ -L "$item" ]; then rm -f "$item"; say "  removed the link $item"; return; fi
-  name="${item#"$HOME"/}"; name="old Harness Slides - ${name//\//_} - $(date '+%Y-%m-%d %H.%M.%S')"
-  if mkdir -p "$HOME/.Trash" 2>/dev/null && mv "$item" "$HOME/.Trash/$name" 2>/dev/null; then say "  moved $item to the Trash"
-  else rm -rf "$item"; say "  deleted $item (the Trash could not be written)"; fi
+  if [ "$item" = "$old_shared" ]; then
+    if [ -L "$item" ]; then rm -f "$item"; say "  removed the link $item"; return; fi
+    name="old Harness Slides - $(date '+%Y-%m-%d %H.%M.%S')"
+    if mkdir -p "$HOME/.Trash" 2>/dev/null && mv "$item" "$HOME/.Trash/$name" 2>/dev/null; then say "  moved $item to the Trash"
+    elif keep_file "$item" "$name"; then say "  moved $item to $kept_here (the Trash could not be written)"; kept "$kept_here/$name: the earlier Harness Slides; delete it when you like"
+    else say "  WARNING: $item could not be moved; it is no longer used and was left there."; fi
+    return
+  fi
+  # The one in Claude Code's folder is replaced in the next step, which can put it back on uninstall.
+  [ "$item" != "$link" ] || return 0
+  if [ ! -L "$item" ]; then
+    name="${item#"$HOME"/}"; name="${name//\//_}"
+    if ! keep_file "$item" "$name"; then say "  WARNING: $item could not be moved aside; it was left as it is."; return; fi
+    say "  moved $item to $kept_here"; kept "$kept_here/$name: the harness-slides folder that was at $item"
+  fi
+  ln -sfn "$runtime" "$item"; say "  $item -> $runtime"
+}
+
+# The sha256 and path of every file under folder $1 (a link: zeros), sorted.
+brand_sums() {
+  ( cd "$1" 2>/dev/null && find . \( -name __pycache__ -o -name .DS_Store \) -prune -o -type f -exec shasum -a 256 {} + \
+    -o -type l -exec printf '0000000000000000000000000000000000000000000000000000000000000000  %s\n' {} + ) | LC_ALL=C sort
+}
+# The files in the installed brands/ that a person added or changed, one "./<brand>/<file>" a line. An install by 1.8.0
+# or earlier left no list of the brand files it put there: then none when the folder still has its digest, else those
+# that are not as in this zip.
+person_brand_files() {
+  [ -d "$dest/brands" ] || return 0
+  if [ -f "$brand_record" ]; then brand_sums "$dest/brands" | LC_ALL=C comm -23 - "$brand_record" | cut -c67-
+  elif ! "$dest/vendor/node/bin/node" "$payload/installer/components.mjs" same "$dest/bundle.json" "$dest" brands 2>/dev/null; then
+    brand_sums "$payload/brands" | LC_ALL=C comm -13 - <(brand_sums "$dest/brands") | cut -c67-
+  fi
+}
+# Puts the files listed in $1 (as person_brand_files prints them) aside, moved or copied ($2), and notes each brand.
+keep_brand_files() {
+  local file line
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    keep_file "$dest/brands/${file#./}" "brands/${file#./}" "${2:-}" || return 1
+  done <<< "$1"
+  while IFS= read -r line; do
+    if [ -n "$line" ]; then say "  kept aside $line, added or changed since the install"; kept "$kept_here/$line"; fi
+  done <<< "$(printf '%s\n' "$1" | awk -F/ 'NF > 1 { n[$2]++ } END { for (b in n) printf "brands/%s (%d file%s)\n", b, n[b], (n[b] == 1 ? "" : "s") }' | sort)"
+}
+# Whatever else in the installed folder is not the bundle's: entries at its top it never had, and rebranding runs.
+keep_other_files() {
+  local item name
+  for item in "$dest"/* "$dest"/.[!.]* "$dest/harness-brand/rebrand/runs" "$dest/harness-brand/runs"; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    name="${item#"$dest"/}"
+    case "$name" in
+      bin|brand-shortcuts.txt|brands|bundle.json|harness-brand|installer|licenses|runtime|THIRD_PARTY_NOTICES.md|vendor|wheels|"Harness Slides Cheat Sheet.pdf") continue ;;
+      install-state|.bundle.json.new|.DS_Store|.git-stand-in.*|.libreoffice-download.*) continue ;;
+    esac
+    keep_file "$item" "$name" "${1:-}" || return 1
+    say "  kept aside $name"; kept "$kept_here/$name"
+  done
 }
 
 # What uninstall did, for the summary at the end.
@@ -777,8 +869,14 @@ undo_link() {
 # setting found at install is put back), every skill link the bundle made or re-pointed, and Harness Brand itself:
 # removed when the bundle installed it, else put back as it was from the copy taken at install.
 uninstall_brands() {
-  local owned pointer_before path set before saved before_link set_link orig installed
+  local owned pointer_before path set before saved before_link set_link orig installed now="" updated=0 item
   owned="$(state_get hb_installed_by_bundle)"
+  saved="$(state_get hb_saved_name)"; before_link="$(state_get hb_current_before)"; set_link="$(state_get hb_current_set)"
+  if [ -L "$hb_current" ]; then now="$(readlink "$hb_current")"; fi
+  # A run stopped while Harness Brand's installer worked did not get to record the release it left.
+  if [ "$(state_get hb_installing)" = 1 ] && [ "$now" != "$before_link" ]; then set_link="$now"; fi
+  # Updated by its own installer since: it is the person's now, with the links that lead into it.
+  if [ -n "$now" ] && [ -n "$set_link" ] && [ "$now" != "$set_link" ] && [ "$now" != "$before_link" ]; then updated=1; fi
   pointer_before="$(state_get pointer_before)"
   if [ -f "$hb_pointer" ] && [ "$(head -1 "$hb_pointer")" = "$brands_dir" ]; then
     if [ -n "$pointer_before" ]; then
@@ -789,11 +887,27 @@ uninstall_brands() {
   elif [ -f "$hb_pointer" ]; then left "Harness Brand's brands folder setting as it is: it was changed after this bundle set it"
   fi
   while IFS="$tab" read -r path set before; do
-    [ -n "$path" ] && undo_link "$path" "$set" "$before"
+    [ -n "$path" ] || continue
+    if [ "$updated" = 1 ] && links_into_hb "$path"; then continue; fi
+    undo_link "$path" "$set" "$before"
   done <<LINKS
 $(state_links)
 LINKS
+  if [ "$owned" = 1 ] && [ "$updated" = 1 ]; then
+    left "Harness Brand $(json_field version "$hb_current/package.json" || true) ($hb_shared): it was updated after this bundle installed it. It may have used this bundle's brands and Python: name your brands folder and set it up again with $hb_reinstall_hint --data FOLDER"
+    return 0
+  fi
   if [ "$owned" = 1 ]; then
+    # Every link into it, also one a stopped run made and did not record.
+    while IFS="$tab" read -r path set; do
+      if [ -n "$path" ]; then rm "$path"; removed "the skill link $path"; fi
+    done <<< "$(hb_links_now)"
+    for item in "$hb_shared/versions"/*/rebrand/runs; do
+      if [ -d "$item" ] && [ -n "$(ls -A "$item")" ]; then
+        keep_file "$item" rebrand-runs || die "The rebranding runs in $item could not be moved to $kept_here, so Harness Brand and the bundle were left. Move them yourself and run ./uninstall.sh again."
+        kept "$kept_here/rebrand-runs"
+      fi
+    done
     if [ -L "$hb_current" ]; then rm "$hb_current"; fi
     if [ -d "$hb_shared/versions" ]; then rm -rf "$hb_shared/versions"; fi
     if [ -d "$HOME/Library/Caches/harness-brand" ]; then rm -rf "$HOME/Library/Caches/harness-brand"; fi
@@ -807,7 +921,6 @@ LINKS
   if [ "$(state_get hb_cache_created)" = 1 ] && [ -d "$HOME/Library/Caches/harness-brand" ]; then
     rm -rf "$HOME/Library/Caches/harness-brand"; removed "Harness Brand's cache, made while the bundle was installed"
   fi
-  saved="$(state_get hb_saved_name)"; before_link="$(state_get hb_current_before)"; set_link="$(state_get hb_current_set)"
   if [ -n "$saved" ] && [ -d "$hb_saved/$saved" ] && [ -n "$before_link" ] && [ -n "$set_link" ]; then
     if [ -L "$hb_current" ] && [ "$(readlink "$hb_current")" = "$set_link" ]; then
       case "$before_link" in /*) orig="$before_link" ;; *) orig="$hb_shared/$before_link" ;; esac
@@ -817,6 +930,11 @@ LINKS
       ln -sfn "$before_link" "$hb_current"
       if [ "$installed" != "$orig" ]; then case "$installed" in "$hb_shared/versions/"*) rm -rf "$installed" ;; esac; fi
       restored "Harness Brand as it was before this bundle ($hb_current -> $before_link)"
+      # A brand shortcut the restored release does not have.
+      while IFS="$tab" read -r path set; do
+        if [ -n "$path" ] && [ ! -e "$path" ]; then rm "$path"; removed "the skill link $path"; fi
+      done <<< "$(hb_links_now)"
+    elif [ "$now" = "$before_link" ]; then say "Harness Brand is as it was before this bundle."
     else
       left "Harness Brand as it is: it was updated after this bundle installed over it. Reinstall it with its own installer: $hb_reinstall_hint"
     fi
@@ -849,14 +967,13 @@ uninstall_without_state() {
     left "Harness Brand at $hb_shared. If this bundle installed it, remove that folder and the harness-brand and *-brand links into it in ~/.claude/skills and ~/.codex/skills; otherwise reinstall it with its own installer, as it may use this bundle's Python: $hb_reinstall_hint"
   fi
 }
-# The Google Cloud CLI folder an install created, only while nobody has signed in with it.
-gcloud_signed_in() {
-  local dir="$1"
-  [ -e "$dir/credentials.db" ] || [ -e "$dir/access_tokens.db" ] || [ -e "$dir/legacy_credentials" ] || [ -e "$dir/application_default_credentials.json" ]
-}
-
 if [ "$uninstall" = 1 ]; then
   step "Uninstalling Harness Slides bundle"
+  clean_stale
+  # First what a person made inside the bundle's folder: nothing is removed until it is safe.
+  if [ -f "$dest/bundle.json" ]; then
+    { keep_brand_files "$(person_brand_files)" && keep_other_files; } || die "Files of yours in $dest could not be moved to $kept_here. Move them yourself and run ./uninstall.sh again. Nothing was removed."
+  fi
   if [ "$(state_get brands)" = 1 ]; then uninstall_brands
   elif [ -d "$dest" ]; then uninstall_without_state
   fi
@@ -870,15 +987,17 @@ if [ "$uninstall" = 1 ]; then
     other) left "$link alone: it is not this bundle's link" ;;
     none) say "No Claude Code skill link to remove." ;;
   esac
+  while IFS= read -r item; do
+    if [ -L "$item/harness-slides" ] && [ "$(readlink "$item/harness-slides")" = "$runtime" ]; then rm "$item/harness-slides"; removed "the skill link $item/harness-slides"; fi
+  done <<< "$old_skill_dirs"
   if [ -d "$dest" ]; then
     [ -f "$dest/bundle.json" ] || die "$dest does not look like this bundle (no bundle.json); left it alone."
     rm -rf "$dest"; removed "$dest"
   else
     say "No bundle folder at $dest"
   fi
-  for item in "$previous_prefix"* "$staging_prefix"*; do
-    [ -e "$item" ] || continue
-    rm -rf "$item"; removed "a leftover from a stopped install: $item"
+  for item in "$previous_prefix"* "$staging_prefix"* "$replaced_prefix"*; do
+    if [ -e "$item" ]; then left "$item: an install is using it, or it holds parts that could not be put back"; fi
   done
   # A harness-slides folder that an earlier install --force moved aside.
   aside="$(newest_aside)"
@@ -932,11 +1051,11 @@ DIRS
   [ -n "$summary_removed" ] && printf 'Removed:%s\n' "$summary_removed"
   [ -n "$summary_restored" ] && printf 'Put back:%s\n' "$summary_restored"
   [ -n "$summary_left" ] && printf 'Left:%s\n' "$summary_left"
-  [ -n "$summary_removed$summary_restored$summary_left" ] || say "Nothing of this bundle was found to remove."
+  print_kept
+  [ -n "$summary_removed$summary_restored$summary_left$kept_list" ] || say "Nothing of this bundle was found to remove."
   exit 0
 fi
 
-payload="$here/payload"
 [ -f "$payload/bundle.json" ] || die "No payload next to install.sh; run it from the unzipped harness-slides-macos-arm64 folder."
 version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$payload/bundle.json" | head -1)"
 say "Harness Slides $version for macOS (Apple Silicon)"
@@ -953,16 +1072,17 @@ case "$(link_state)" in
     if [ "$force" = 1 ]; then replace_link=1
     elif [ -t 0 ]; then
       printf 'Replace it? [y/N] '; read -r answer || answer=; note "answer: ${answer:-(none)}"
-      case "$answer" in y|Y|yes|YES) replace_link=1 ;; *) die "Left the existing skill in place; nothing was installed. Re-run with --force to replace it." ;; esac
-    else die "Left the existing skill in place; nothing was installed. Re-run in Terminal to answer, or with --force."
+      case "$answer" in y|Y|yes|YES) replace_link=1 ;; *) refuse "Left the existing skill in place; nothing was installed. Re-run with --force to replace it." ;; esac
+    else refuse "Left the existing skill in place; nothing was installed. Re-run in Terminal to answer, or with --force."
     fi
     fi ;;
 esac
 old_items="$(old_slides_items)"
 if [ -n "$old_items" ]; then
   say ""
-  say "Found an earlier Harness Slides install. This bundle replaces it, so these go to the Trash once the bundle is"
-  say "copied (your decks, previews and Google sign-in are kept):"
+  say "Found an earlier Harness Slides install. Once the bundle is copied it replaces these: links lead to the bundle,"
+  say "a harness-slides folder is moved aside and kept, and the shared runtime goes to the Trash (your decks, previews and"
+  say "Google sign-in are kept):"
   printf '%s\n' "$old_items" | sed 's/^/  - /'
 fi
 # Where the skill link led before the bundle, put back on uninstall (a reinstall keeps what the first install found).
@@ -976,7 +1096,6 @@ esac
 
 # Harness Brand: decide before changing anything. What an earlier install of this bundle recorded is carried forward, so
 # a reinstall never records the bundle's own links or settings as what was there before.
-with_brands=1
 if [ ! -d "$payload/harness-brand" ] || [ ! -d "$payload/brands" ] || [ ! -f "$payload/brand-shortcuts.txt" ]; then
   die "This zip is incomplete: it has no Harness Brand or brands in payload/. Unzip it again; nothing was changed."
 fi
@@ -985,16 +1104,26 @@ hb_present=0; if [ -e "$hb_current" ] || [ -L "$hb_current" ]; then hb_present=1
 hb_owned="$(state_get hb_installed_by_bundle)"
 if [ -z "$hb_owned" ]; then if [ "$hb_present" = 1 ]; then hb_owned=0; else hb_owned=1; fi; fi
 hb_saved_name="$(state_get hb_saved_name)"; hb_current_before="$(state_get hb_current_before)"; hb_current_set="$(state_get hb_current_set)"
+hb_links="$(state_links)"
+hb_installing="$(state_get hb_installing)"
+hb_now=""; if [ -L "$hb_current" ]; then hb_now="$(readlink "$hb_current")"; fi
+# A run stopped while Harness Brand's installer worked did not get to record the release it left.
+if [ "$hb_installing" = 1 ] && [ "$hb_now" != "$hb_current_before" ]; then hb_current_set="$hb_now"; fi
+# One this bundle installed and its own installer has updated since is the person's now: asked about, copied and put back
+# like any other, with the links that lead into it.
+if [ "$hb_owned" = 1 ] && [ "$hb_present" = 1 ] && [ -n "$hb_current_set" ] && [ "$hb_now" != "$hb_current_set" ]; then
+  hb_owned=0
+  hb_links="$(while IFS="$tab" read -r item set before; do if [ -n "$item" ] && ! links_into_hb "$item"; then printf '%s\t%s\t%s\n' "$item" "$set" "$before"; fi; done <<< "$hb_links")"
+fi
 # A Harness Brand that changed since this bundle installed over it (reinstalled by its own installer, say) is the one to
 # keep a copy of and put back now; one still as the bundle left it keeps the copy taken first.
 hb_took_over=0
-if [ -n "$hb_saved_name" ] && [ -L "$hb_current" ] && [ "$(readlink "$hb_current")" = "$hb_current_set" ]; then hb_took_over=1
+if [ -n "$hb_saved_name" ] && [ -n "$hb_now" ] && [ "$hb_now" = "$hb_current_set" ]; then hb_took_over=1
 else hb_saved_name="" hb_current_before=""; fi
 # The setting to put back on uninstall: what it is now, unless it already names this bundle's brands (then what the
 # last install found). A setting changed since the last install is asked about again and becomes the one put back.
 pointer_before=""
 if [ -f "$hb_pointer" ] && [ "$(head -1 "$hb_pointer")" = "$brands_dir" ]; then pointer_before="$(state_get pointer_before)"; fi
-hb_links="$(state_links)"
 # Folders this install would create, added to those an earlier install created.
 created_dirs="$(state_list created_dir)"
 for item in "${maybe_created[@]}"; do
@@ -1012,9 +1141,17 @@ if [ -z "$hb_cache_created" ]; then if [ -e "$hb_cache" ]; then hb_cache_created
 lo_added="$(state_get lo_added)"; lo_path="$(state_get lo_path)"
 if [ "$lo_added" = 1 ] && [ ! -d "$lo_path" ]; then lo_added="" lo_path=""; fi
 if [ -z "$gcloud_created" ]; then if [ -e "$config_home/gcloud" ]; then gcloud_created=0; else gcloud_created=1; fi; fi
-conflicts="" replace_shortcuts=0
+conflicts="" replace_shortcuts=0 hb_older=0
+# Whether version $1 (x.y.z) is newer than $2.
+newer() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0); exit 1 }'; }
+hb_version="$(json_field version "$hb_current/package.json" || true)"; hb_bundled="$(json_field version "$payload/harness-brand/package.json" || true)"
+if [ "$hb_present" = 1 ] && newer "$hb_version" "$hb_bundled"; then
+  hb_older=1
+  conflicts="$conflicts
+  - Harness Brand $hb_version is installed, which is newer than the $hb_bundled in this bundle. Going ahead replaces it
+    with the older one. A newer Harness Slides bundle may carry it; ask whoever gave you this one."
+fi
 if [ "$hb_present" = 1 ] && [ "$hb_owned" != 1 ] && [ "$hb_took_over" != 1 ]; then
-  hb_version="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$hb_current/package.json" 2>/dev/null | head -1 || true)"
   conflicts="$conflicts
   - Harness Brand ${hb_version:-(unknown version)} is already installed at $hb_shared. It is replaced by the bundled
     Harness Brand (with its own installer), which uses this bundle's node and Python. A copy of the installed one is
@@ -1034,7 +1171,7 @@ for dir in "${hb_skill_dirs[@]}"; do
     item="$dir/$name"
     if links_into_hb "$item"; then continue
     elif [ -L "$item" ]; then
-      [ "$name" != harness-brand ] || die "$item links to $(readlink "$item"), not Harness Brand. Move it aside and run again; nothing was installed."
+      [ "$name" != harness-brand ] || refuse "$item links to $(readlink "$item"), not Harness Brand. Move it aside and run again; nothing was installed."
       conflicts="$conflicts
   - $item links to $(readlink "$item"). It is pointed at the bundled brand shortcut instead; ./uninstall.sh puts it back."
       replace_shortcuts=1
@@ -1043,7 +1180,7 @@ for dir in "${hb_skill_dirs[@]}"; do
         conflicts="$conflicts
   - $item is an earlier copy of Harness Brand. Harness Brand's installer replaces it with a link."
       else
-        die "$item is a folder or file that is not a Harness Brand link. Move it aside and run again; nothing was installed."
+        refuse "$item is a folder or file that is not a Harness Brand link. Move it aside and run again; nothing was installed."
       fi
     fi
   done
@@ -1054,8 +1191,8 @@ if [ -n "$conflicts" ]; then
   if [ "$force" = 1 ]; then :
   elif [ -t 0 ]; then
     printf 'Go ahead? [y/N] '; read -r answer || answer=; note "answer: ${answer:-(none)}"
-    case "$answer" in y|Y|yes|YES) ;; *) die "Nothing was installed. Re-run with --force to go ahead without asking." ;; esac
-  else die "Nothing was installed. Re-run in Terminal to answer, or with --force."
+    case "$answer" in y|Y|yes|YES) ;; *) refuse "Nothing was installed. Re-run with --force to go ahead without asking." ;; esac
+  else refuse "Nothing was installed. Re-run in Terminal to answer, or with --force."
   fi
 fi
 if [ -n "${HARNESS_BRAND_DATA:-}" ]; then
@@ -1070,6 +1207,7 @@ write_state() {
     printf 'brands=1\nhb_installed_by_bundle=%s\npointer_set=1\npointer_before=%s\n' "$hb_owned" "$pointer_before"
     printf 'slides_link_before=%s\ngcloud_created=%s\nlo_added=%s\nlo_path=%s\nhb_cache_created=%s\n' "$slides_before" "$gcloud_created" "$lo_added" "$lo_path" "$hb_cache_created"
     printf 'hb_saved_name=%s\nhb_current_before=%s\nhb_current_set=%s\n' "$hb_saved_name" "$hb_current_before" "$hb_current_set"
+    printf 'hb_installing=%s\n' "$hb_installing"
     if [ -n "$created_dirs" ]; then printf '%s\n' "$created_dirs" | sed 's/^/created_dir=/'; fi
     if [ -n "$hb_links" ]; then printf '%s\n' "$hb_links" | sed 's/^/link=/'; fi
   } > "$state_file.tmp"
@@ -1087,17 +1225,19 @@ staging="$staging_prefix$$"
 old="$previous_prefix$$"
 replaced="$replaced_prefix$$"
 rm -rf "$staging" "$old" "$replaced"
-copy_failed="Could not copy the bundle from $here. Nothing was installed or changed. If this folder is on a shared or network drive (a virtual machine's shared folder, a file server, a cloud-synced folder), copy the zip to this Mac's own disk, for example Downloads, unzip it there and run ./install.sh again."
+copy_failed="Could not copy the bundle from $here. Nothing was installed or changed. Check that this Mac's disk is not full. If this folder is on a shared or network drive (a virtual machine's shared folder, a file server, a cloud-synced folder), copy the zip to this Mac's own disk, for example Downloads, unzip it there and run ./install.sh again."
 mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1048576 }'; }
 # What a replaced component holds that is not the bundle's: copied from the installed $dest into the new copy in
 # $staging before the swap, for each of the two components that is being replaced (staged). brands/ is Harness Brand's
-# brands folder: a brand folder that neither this bundle nor the installed one carries (one added by hand) is kept.
+# brands folder: a brand folder that neither this bundle nor the installed one carries (one added by hand) is kept there,
+# and a file added to or changed in a brand the bundle does carry is copied to the kept folder (keep_brand_files).
 # harness-brand/: rebranding state and runs (rebrand/.state, rebrand/runs, and .state or runs at its top) are kept;
 # rebrand/.venv is not (Harness Brand's setup makes it again for the new requirements). $1: a node that runs here.
 carry_over() {
-  local node="$1" dir name ours
+  local node="$1" dir name ours files
   if [ -d "$staging/brands" ] && [ -d "$dest/brands" ]; then
     ours="$("$node" -e 'try { const read = f => (JSON.parse(require("fs").readFileSync(f, "utf8")).brands || {}).ids || []; console.log([...read(process.argv[1]), ...read(process.argv[2])].join("\n")); } catch {}' "$dest/bundle.json" "$payload/bundle.json" 2>/dev/null || true)"
+    files="$(person_brand_files)"
     for dir in "$dest/brands"/*/; do
       [ -d "$dir" ] || continue
       name="$(basename "$dir")"
@@ -1105,7 +1245,9 @@ carry_over() {
       if printf '%s\n' "$ours" | grep -Fxq -- "$name"; then continue; fi
       ditto "$dest/brands/$name" "$staging/brands/$name" || { say "  FAILED: could not keep brands/$name."; return 1; }
       say "  kept      brands/$name (a brand folder this bundle does not carry)"
+      files="$(printf '%s\n' "$files" | grep -v "^\./$name/" || true)"
     done
+    keep_brand_files "$files" copy || { say "  FAILED: could not copy your files in brands/ to $kept_here."; return 1; }
   fi
   if [ -d "$staging/harness-brand" ] && [ -d "$dest/harness-brand" ]; then
     for name in rebrand/.state rebrand/runs .state runs; do
@@ -1123,32 +1265,25 @@ carry_over() {
 # a comparison that does not work: the whole bundle is copied, as before.
 plan=""
 if [ -f "$dest/bundle.json" ] && [ -x "$dest/vendor/node/bin/node" ]; then
-  plan="$("$dest/vendor/node/bin/node" -e '
-const fs = require("fs"), path = require("path"), [installed, incoming, dest] = process.argv.slice(1);
-const was = JSON.parse(fs.readFileSync(installed, "utf8")).components, now = JSON.parse(fs.readFileSync(incoming, "utf8")).components;
-const ok = c => c && typeof c === "object" && !Array.isArray(c) && Object.entries(c).every(([p, v]) => /^(vendor\/)?[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(p) && !p.includes("..") && v && /^[0-9a-f]{64}$/.test(v.sha256) && Number.isInteger(v.bytes) && Number.isInteger(v.files));
-if (!ok(was) || !ok(now)) process.exit(0);
-// Whether the installed copy still has the files and bytes the installed bundle.json records: bytecode Python wrote
-// and .DS_Store are not counted, and a file install.sh rewrote (runtime/SKILL.md) counts but its size does not.
-const intact = (p, v) => {
-  const rewritten = v.rewritten || {}, root = path.join(dest, p);
-  let files = 0, bytes = 0;
-  const walk = (abs, rel) => {
-    const st = fs.lstatSync(abs);
-    if (st.isDirectory()) { for (const name of fs.readdirSync(abs)) if (name !== "__pycache__" && name !== ".DS_Store") walk(path.join(abs, name), rel ? rel + "/" + name : name); return; }
-    files++; if (!(rel in rewritten)) bytes += st.size;
-  };
-  try { walk(root, ""); } catch { return false; }
-  return files === v.files && bytes === v.bytes - Object.values(rewritten).reduce((a, b) => a + b, 0);
-};
-const lines = Object.entries(now).map(([p, v]) => {
-  const why = !was[p] ? "new" : was[p].sha256 !== v.sha256 ? "changed" : !fs.existsSync(path.join(dest, p)) ? "missing" : !intact(p, was[p]) ? "changed on disk" : "";
-  return `${why ? "copy" : "reuse"}\t${v.bytes}\t${p}\t${why}`;
-});
-for (const p of Object.keys(was)) if (!(p in now)) lines.push(`remove\t${was[p].bytes}\t${p}\t`);
-console.log(lines.join("\n"));
-' "$dest/bundle.json" "$payload/bundle.json" "$dest" 2>/dev/null || true)"
+  # A tool that does not run is damaged however its files look: its component is copied again.
+  broken=()
+  runs() { local tool="$1" part="$2"; shift 2; [ ! -x "$dest/bin/$tool" ] || PYTHONDONTWRITEBYTECODE=1 "$dest/bin/$tool" "$@" >/dev/null 2>&1 </dev/null || broken+=("$part" bin); }
+  runs python3 vendor/python --version
+  runs gcloud vendor/gcloud --version
+  for item in pdftoppm pdfinfo pdftotext; do runs "$item" vendor/poppler -v; done
+  runs harness-slides runtime version
+  plan="$("$dest/vendor/node/bin/node" "$payload/installer/components.mjs" plan "$dest/bundle.json" "$payload/bundle.json" "$dest" ${broken[@]+"${broken[@]}"} 2>/dev/null || true)"
 fi
+
+# Room for what is copied, beside the install it replaces until the swap, and 150 MB for Harness Brand and its Python.
+if [ -n "$plan" ]; then need="$(awk -F'\t' '$1 == "copy" { n += $2 } END { printf "%d", n / 1024 }' <<< "$plan")"
+else need="$(du -sk "$payload" 2>/dev/null | cut -f1)"; fi
+need=$((${need:-0} + 153600))
+free="$(df -k "$parent" 2>/dev/null | tail -1 | awk '{ print $4 }')"
+case "$free" in
+  ''|*[!0-9]*) ;;
+  *) if [ "$free" -lt "$need" ]; then refuse "Not enough free space: this install needs about $((need / 1024)) MB and $(volume_of "$parent" | sed 's/ on .*//; s/ of .*//'). Free up space, for example by emptying the Trash, and run ./install.sh again. Nothing was installed or changed."; fi ;;
+esac
 
 if [ -n "$plan" ]; then
   # Only the changed components: each is copied beside the install, then the old one is moved aside and the new one
@@ -1247,7 +1382,7 @@ fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("@BUNDLE@").join(bund
 ' "$staging/runtime/SKILL.md" "$dest"
   if [ -e "$dest" ]; then
     [ -f "$dest/bundle.json" ] || die "$dest exists but is not this bundle; move it aside and run again."
-    carry_over "$staging/vendor/node/bin/node" || die "Nothing was installed or changed."
+    { carry_over "$staging/vendor/node/bin/node" && keep_other_files copy; } || die "Nothing was installed or changed."
     mv "$dest" "$old"
   fi
   if ! mv "$staging" "$dest"; then
@@ -1258,13 +1393,17 @@ fs.writeFileSync(file, fs.readFileSync(file, "utf8").split("@BUNDLE@").join(bund
   rm -rf "$old"
   say "Copied the whole bundle ($(du -sh "$dest" | cut -f1))."
 fi
+mkdir -p "$record_dir"; brand_sums "$payload/brands" > "$brand_record"
 write_state
 say "Installed $(sed -n 's/.*"commit": *"\([^"]\{12\}\).*/\1/p' "$dest/bundle.json" | head -1) to $dest"
-if [ -n "$old_version" ]; then say "Upgraded Harness Slides bundle $old_version → $version"; fi
+if [ -z "$old_version" ]; then :
+elif [ "$old_version" = "$version" ]; then say "Reinstalled Harness Slides bundle $version"
+elif newer "$old_version" "$version"; then say "Went back from Harness Slides bundle $old_version to $version"
+else say "Upgraded Harness Slides bundle $old_version → $version"; fi
 
 if [ -n "$old_items" ]; then
-  step "Removing the earlier Harness Slides install"
-  while IFS= read -r item; do if [ -n "$item" ]; then trash_old "$item"; fi; done <<< "$old_items"
+  step "Replacing the earlier Harness Slides install"
+  while IFS= read -r item; do if [ -n "$item" ]; then replace_old "$item"; fi; done <<< "$old_items"
 fi
 
 step "Linking into Claude Code"
@@ -1272,6 +1411,7 @@ mkdir -p "$skills"
 if [ "$replace_link" = 1 ] && [ -e "$link" ] && [ ! -L "$link" ]; then
   aside="$aside_prefix$(date +%Y%m%d%H%M%S)"
   mv "$link" "$aside"; say "Moved the existing $link aside to $aside (nothing deleted; ./uninstall.sh --restore-previous puts it back)."
+  kept "$aside: the harness-slides folder that was at $link"
 fi
 ln -sfn "$runtime" "$link"
 say "$link -> $runtime"
@@ -1362,7 +1502,7 @@ cleanup() {
 exit_hook=cleanup
 trap 'fail_why="the run was stopped (Ctrl-C, or the Terminal window closed)"; cleanup; exit 130' INT TERM
 install_brands() {
-  local flag="" shortcuts name claude_skills wheels_url line real
+  local flag="" shortcuts name claude_skills wheels_url line real out
   if ! "$bin/node" -e '
 const fs = require("fs"), path = require("path"), crypto = require("crypto"), [dest] = process.argv.slice(1);
 const listed = JSON.parse(fs.readFileSync(path.join(dest, "bundle.json"), "utf8")).wheels || {};
@@ -1394,17 +1534,26 @@ for (const name of names) if (crypto.createHash("sha256").update(fs.readFileSync
     say "  ok  kept a copy of the installed Harness Brand ($hb_current_before) for ./uninstall.sh"
   fi
   if [ "$replace_shortcuts" = 1 ]; then flag=--replace-brand-shortcuts; fi
+  if [ "$hb_older" = 1 ]; then flag="$flag --replace"; fi
   # pip splits PIP_FIND_LINKS at spaces, and the bundle lives under "Application Support": give it a file: URL.
   wheels_url="$("$bin/node" -e 'console.log(require("url").pathToFileURL(process.argv[1]).href)' "$dest/wheels")"
   [ -n "$wheels_url" ] || { say "  FAILED: could not name the wheels folder for pip."; return 1; }
-  if ! env -u HARNESS_BRAND_DATA PATH="$shim:$bin:$PATH" BRAND_PYTHON="$dest/vendor/python/bin/python3" \
+  say "  Setting up Harness Brand $hb_bundled and its Python (under a minute)"
+  # Marked while it runs, so that a run stopped in between is known to have moved Harness Brand's current link.
+  hb_installing=1; write_state
+  # Its output and pip's go to the log; on screen only the end of them, when it fails.
+  if out="$(env -u HARNESS_BRAND_DATA PATH="$shim:$bin:$PATH" BRAND_PYTHON="$dest/vendor/python/bin/python3" \
       PIP_NO_INDEX=1 PIP_FIND_LINKS="$wheels_url" PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_CONFIG_FILE=/dev/null \
-      "$bin/node" "$dest/harness-brand/scripts/install-mac.mjs" --yes --data "$brands_dir" $flag 2>&1 | sed 's/^/  /'; then
-    rm -rf "$shim"; hb_current_set="$(readlink "$hb_current" 2>/dev/null || true)"; record_links; say "  FAILED: Harness Brand's installer did not finish (see above)."; return 1
-  fi
+      "$bin/node" "$dest/harness-brand/scripts/install-mac.mjs" --yes --data "$brands_dir" $flag 2>&1)"; then line=0; else line=1; fi
+  note "Harness Brand's installer:
+$out"
   rm -rf "$shim"
-  hb_current_set="$(readlink "$hb_current" 2>/dev/null || true)"
+  hb_current_set="$(readlink "$hb_current" 2>/dev/null || true)"; hb_installing=""
   record_links
+  if [ "$line" != 0 ]; then
+    printf '%s\n' "$out" | tail -15 | sed 's/^/  /'
+    say "  FAILED: Harness Brand's installer did not finish (see above)."; return 1
+  fi
   shortcuts="$(tr '\n' ',' < "$dest/brand-shortcuts.txt")"
   if ! "$bin/node" "$dest/installer/rewrite-harness-brand.mjs" --bundle "$dest" --harness-brand "$hb_current" --shortcuts "$shortcuts" 2>&1 | sed 's/^/  /'; then
     say "  FAILED: Harness Brand's commands could not be pointed at the bundled tools."; return 1
@@ -1418,10 +1567,8 @@ for (const name of names) if (crypto.createHash("sha256").update(fs.readFileSync
   if line="$(brand_tools 2>&1)"; then say "  ok  brand shortcuts find gcloud, pdftoppm and pdftotext"
   else say "  FAILED: brand shortcuts do not find the bundled tools: $line"; return 1; fi
 }
-if [ "$with_brands" = 1 ]; then
-  step "Installing Harness Brand and the company brands"
-  if ! install_brands; then brand_failed=1; fi
-fi
+step "Installing Harness Brand and the company brands"
+if ! install_brands; then brand_failed=1; fi
 
 # LibreOffice: optional, never in the zip. Downloaded from The Document Foundation, checked against the pinned sha256,
 # its code signature and Gatekeeper (it is notarized; its quarantine flag is left alone), and copied to /Applications,
@@ -1551,9 +1698,10 @@ else
   fi
 fi
 
+if [ -z "$brand_failed$failed" ]; then printf '\n==> Harness Slides %s is installed for Claude Code\n' "$version"
+else printf '\n==> Harness Slides %s is installed, but not all of it works: see the ERROR at the end\n' "$version"; fi
+print_kept
 cat <<EOF
-
-==> Harness Slides $version is installed for Claude Code
 
 Next steps
   1. Start a NEW Claude Code session (skills load when a session starts), in the folder
@@ -1569,7 +1717,7 @@ Example prompts (copy into Claude Code)
   /harness-slides Resume my last Harness Slides project in this folder
   /harness-slides Open the preview studio for this deck so I can adjust the text
 EOF
-if [ "$with_brands" = 1 ] && [ -z "$brand_failed" ]; then print_branding; fi
+if [ -z "$brand_failed" ]; then print_branding; fi
 cat <<EOF
 
 Where decks are saved
@@ -1584,8 +1732,7 @@ Remove: ./uninstall.sh in this folder. It removes what the install set up and pu
 replaced (skill links, Harness Brand, its brands-folder setting); it asks before removing a
 LibreOffice the install added (--remove-libreoffice: without asking).
 EOF
-if [ "$with_brands" = 1 ]; then
-  cat <<EOF
+cat <<EOF
 
 LibreOffice is optional: local previews and brand restyling's visual page review on this Mac.
 Google renders work without it once you are signed in. Add it later with ./install.sh --libreoffice
@@ -1593,7 +1740,6 @@ or brew install --cask libreoffice.
 
 This install holds internal company brand assets: do not share the zip outside the company.
 EOF
-fi
 if [ -n "$brand_failed" ]; then
   current_step="Installing Harness Brand and the company brands" fail_why="Harness Brand was not fully installed (see that step's output)."
   printf '\nERROR: Harness Brand was not fully installed (see "Installing Harness Brand" above). Harness Slides works\nwithout it; re-run ./install.sh, and if it persists, send the output above to whoever gave you this zip.\n' >&2

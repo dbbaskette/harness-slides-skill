@@ -291,6 +291,8 @@ export async function startOutlineFile({file,brand,output,fonts}) {
   const fixed=s=>({id:s.id,title:s.title,layout:outline.layouts[s.kind],...(s.subtitle?{subtitle:s.subtitle}:{}),...(s.detail?{detail:s.detail}:{}),...(s.notes?{notes:s.notes}:{}),sources:['outline'],brief:{rhythm:'anchor'}});
   // A brief is read later, perhaps after an update: it names the stable installed address, not this version's folder.
   const runtime=await stableRuntime(resolve(dirname(fileURLToPath(import.meta.url)),'..','..')),house=outline.house??[];
+  // Every worker may preview at once, so the shared pool holds a file for each section; it takes 20 at most.
+  const runs=outline.slides.reduce((all,s)=>{if(s.kind==='content')all.at(-1).push(s);else all.push([]);return all;},[[]]),pool=Math.min(20,Math.max(4,runs.reduce((n,r)=>n+Math.ceil(r.length/4),0)));
   let lead=[],run=[],leads=0,number=0;
   const flushLead=async()=>{if(!lead.length)return;const name=`lead-${++leads}.json`;await save(name,composition(lead.map(fixed)));parts.push(name);table.push(`| Lead | ${name} | ${lead.map(s=>s.id).join(', ')} |`);lead=[];};
   const flushRun=async(before,after)=>{
@@ -305,7 +307,7 @@ You are building one section of a deck. Other sections are being built at the sa
 
 ## The deck
 
-${outline.title}${outline.audience?`, for ${outline.audience}`:''}, delivered ${checked.delivery==='live'?'live':'for reading'}. The user has approved what each slide says. How each is drawn is yours to design.
+${outline.title}${outline.audience?`, for ${outline.audience}`:''}, delivered ${checked.delivery==='live'?'live':'for reading'}. ${outline.approval?.length?'The user has approved what each slide says.':'No approval is recorded for what the slides say; keep the wording as given.'} How each is drawn is yours to design.
 
 ## Paths
 
@@ -338,11 +340,11 @@ Before your section comes ${beside(prev)}; after it comes ${beside(next)}. Do no
 
 ## Preview
 
-Use one Drive preview file of your own for every preview, and say which it was.
+Google previews share a pool of Drive files with the other workers: pass \`--pool-size ${pool}\`, and leave out \`--file-id\` or give your latest \`pool.receipt\`.
 
 ## Return
 
-The section file, your final preview directory, the Drive file ID, what you changed after looking, and what still bothers you.
+The section file, your final preview directory, its \`pool.receipt\` if Google drew it, what you changed after looking, and what still bothers you.
 `);
       parts.push(name);table.push(`| Worker ${n} | ${name} | ${group.map(s=>s.id).join(', ')} |`);
     }
@@ -363,7 +365,7 @@ Outline: \`outline.json\`, SHA-256 \`${hash(bytes)}\`.
 
 ## Approval
 
-${outline.approval?.length?outline.approval.map(line=>`> ${line}`).join('\n>\n'):'Record here what the user said when they approved the draft, in their words.'}
+${outline.approval?.length?outline.approval.map(line=>`> ${line}`).join('\n>\n'):'Approval not recorded. When the user approves the draft, record here what they said, in their words.'}
 
 ## Direction
 

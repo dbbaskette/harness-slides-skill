@@ -1,0 +1,2 @@
+# Historical plans and reviews stay in the repository but out of `git archive` release ZIPs.
+/docs/archive export-ignore

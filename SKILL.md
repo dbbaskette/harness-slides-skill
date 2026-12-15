@@ -1,13 +1,13 @@
 ---
 name: harness-slides
-description: Create, redesign, edit and visually review editable Google Slides or PowerPoint decks from briefs, source documents or existing presentations, with optional brand add-ons.
+description: Create, redesign, edit or review editable Google Slides or PowerPoint decks from briefs, documents, PDFs, posters or existing decks. For a named company brand, start with harness-brand if installed.
 ---
 
 # Harness Slides
 
 At start or resume announce “Using Harness Slides v<runtimeVersion>”. Read
-references here. Run helpers only from this session's returned **runtime**,
-including `node scripts/harness-slides.mjs version` for offline checks.
+references here. Run helpers only from this session's returned **runtime**
+(`node scripts/harness-slides.mjs version` checks it offline).
 Keep work in the user's project and leave the installation unchanged.
 
 Own story, design, commands and JSON unless supplied. On bare invocation offer
@@ -24,17 +24,20 @@ decks, confirm scope and slides via [intake](references/intake.md). Work on a co
 
 | Task | Guidance |
 | --- | --- |
+| New deck in a named brand | Unless the start returned `brand`, start over with the `harness-brand` skill: `guidance start --skill slides --project DIR --brand ID` |
 | New or full rework | [Draft](references/draft.md) and [walkthrough](references/design-walkthrough.md) for story and look |
 | Content-preserving redesign | [Design](references/design.md), [proposal](references/proposal.md) and walkthrough |
 | Recreate source appearance | [Recreate](references/recreate.md) then compositions |
 | Creative build | [Design](references/design.md) and [compositions](references/compositions.md). For 10+ content slides consider [parallel build](references/parallel-lead.md) after approval |
 | Beyond compositions | [Authoring](references/authoring.md) and only the chosen method |
-| Polish, brand only or scoped patch | [Editing](references/editing.md). Export Google decks first |
+| Polish or scoped patch | [Editing](references/editing.md). Export Google decks first |
+| Brand only | `harness-brand` rebranding. Import a local .pptx to Google first, with permission |
+| Review only | [Review a deck](references/review-only.md) |
 | Google access, export, import or preview | [Drive only](references/google-slides.md). On access failure request sign-in again and stop |
-| Write a brand adapter or inspect templates | [Brand add-ons](references/brand-addons.md) or [templates](references/templates.md). Skip both for an exported contract |
+| Write a brand adapter or inspect templates | [Brand add-ons](references/brand-addons.md) or [templates](references/templates.md) |
 | Assets | [Images](references/images.md) or [icons](references/icon-opportunities.md) as needed |
 | Studio, versions or resume | [Workspace](references/workspace.md) |
-| Final checks | [Composition delivery](references/compose-deliver.md) or [other review](references/review.md) |
+| Final checks of a build | [Composition delivery](references/compose-deliver.md) or [other review](references/review.md) |
 
 ## Delivery
 
@@ -43,9 +46,7 @@ decks, confirm scope and slides via [intake](references/intake.md). Work on a co
   checkpoint waivers. Studio runners retain their checkpoints.
 - Preserve content, structure, notes, links and protected artwork within scope.
   Keep text, shapes, tables, diagram relationships and chart data editable.
-  Never flatten slides or silently drop objects. Check revisions and hashes.
-  Stop on stale state.
+  Never flatten slides or silently drop objects. Stop on stale state.
 - Render and inspect each changed slide promptly, fix defects, then inspect all
-  final slides and deck rhythm. Bind findings to the exact rendered revision.
-  HTML and structural checks alone leave an unreviewed draft. Report checks
-  and remaining limitations.
+  final slides and deck rhythm. HTML and structural checks alone leave an
+  unreviewed draft. Report checks and remaining limitations.

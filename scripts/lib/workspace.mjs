@@ -1,9 +1,10 @@
-import { mkdir, readFile, writeFile, rename, lstat, open, rm, readdir, copyFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, lstat, rm, readdir, copyFile } from 'node:fs/promises';
 import { join, resolve, basename, extname } from 'node:path';
 import { constants } from 'node:fs';
 import {randomUUID} from 'node:crypto';
-import { hash, digest, json, saveJson, regularInside, recordedPath, recordedLocation, mapLimit } from './common.mjs';
+import { hash, digest, json, saveJson, regularInside, recordedPath, recordedLocation, mapLimit, removeOnStop, withLock } from './common.mjs';
 import { validateScene, renderSceneHtml, coverage } from './scene.mjs';
+import {changed} from './studio-edits.mjs';
 import { compileGoogleScene, applyGoogleScene, googleSession } from './google-slides.mjs';
 import {requireSceneDesign,designStatus} from './design-session.mjs';
 import {auditSceneQuality,assessCritique,validateDesignReport} from './slide-quality.mjs';
@@ -31,10 +32,7 @@ export async function history(root) {
   });
 }
 async function lock(root,action) {
-  const file=join(root,'.workspace-lock');
-  let handle;
-  try{handle=await open(file,'wx',0o600);}catch(e){if(e.code==='EEXIST')throw new Error('Workspace is busy or interrupted; inspect its lock before retrying');throw e;}
-  try{return await action();}finally{await handle.close();await rm(file);}
+  return withLock(join(root,'.workspace-lock'),action,{busy:'Workspace is busy'});
 }
 async function version(root,scene,number,note) {
   const id=`v${String(number).padStart(6,'0')}`,dir=join(root,'versions',id);
@@ -47,7 +45,7 @@ async function version(root,scene,number,note) {
 export async function initWorkspace({root,scene,format='google-slides',template,source,requiredSources=[],brand,brandContract,designReport,fonts,designProject,base=process.cwd()}) {
   validateScene(scene);const approvedDesign=await requireSceneDesign(scene,designProject);if(designReport?.schema===2&&!approvedDesign)throw new Error('Creative design report needs an approved design project');if(designReport)validateDesignReport(designReport,scene,{initial:true});root=resolve(root);scene=structuredClone(scene);
   if(!['google-slides','pptx'].includes(format))throw new Error('Choose google-slides or pptx');
-  if(format==='google-slides'&&!template)throw new Error('Google workspaces need a native working-copy snapshot via --template');
+  if(format==='google-slides'&&!template)throw new Error('Google workspaces need a native working-copy snapshot via --template. For a PowerPoint deck, pass --format pptx');
   if(!Array.isArray(requiredSources)||requiredSources.some(x=>typeof x!=='string'||!x.trim()))throw new Error('Required sources must be IDs');
   await mkdir(root); // Exclusive: never overlay a user directory.
   try {
@@ -75,7 +73,7 @@ export async function initWorkspace({root,scene,format='google-slides',template,
 export async function saveScene({root,scene,expectedDigest,note='Scene edit'}) {
   root=resolve(root);return lock(root,async()=>{
     const w=await loadWorkspace(root);
-    if(w.current.sceneDigest!==expectedDigest)throw new Error('Scene changed since it was opened: someone saved a newer version first. Reload to see it, then make your edit again.');
+    if(w.current.sceneDigest!==expectedDigest)throw changed('Scene changed since it was opened: someone saved a newer version first. Reload to see it, then make your edit again.');
     validateScene(scene);
     if(digest(scene)===expectedDigest)return {unchanged:true,...w.current};
     if(w.scene.mode==='redesign') {
@@ -105,7 +103,7 @@ export async function restoreVersion({root,id,expectedDigest}) {
 export async function buildWorkspace({root,expectedDigest}) {
   root=resolve(root);return lock(root,async()=>{
     const w=await loadWorkspace(root),dir=join(root,'versions',w.current.id,'build');
-    if(expectedDigest!==undefined&&w.current.sceneDigest!==expectedDigest)throw new Error('The draft has changed. Reload before building.');
+    if(expectedDigest!==undefined&&w.current.sceneDigest!==expectedDigest)throw changed('The draft has changed. Reload before building.');
     if(w.designProject)await requireSceneDesign(w.scene,w.designProject,w.manifest.designRevision);
     const sourceCoverage=coverage(w.scene,w.manifest.requiredSources);
     if(!sourceCoverage.complete)throw new Error(`Missing required evidence: ${sourceCoverage.missing.join(', ')}`);
@@ -114,19 +112,22 @@ export async function buildWorkspace({root,expectedDigest}) {
     if(w.manifest.template){template=await json(await regularInside(root,w.manifest.template));if(digest(template)!==w.manifest.templateDigest)throw new Error('Template snapshot changed after this workspace was created, so builds would no longer match it. Start a new workspace from the current template snapshot.');}
     if(w.manifest.source&&hash(await readFile(await regularInside(root,w.manifest.source)))!==w.manifest.sourceSha256)throw new Error('Original PPTX copy changed');
     for(const [file,sha] of Object.entries(w.manifest.assets??{}))if(hash(await readFile(await regularInside(root,file)))!==sha)throw new Error('Workspace asset changed; prepare a new immutable input');
-    // Compile first, then reserve output. Failed builds delete only their own files.
+    // A finished build is kept. build/ without its record was left by a build that was stopped, and is made again.
+    if(await lstat(join(dir,'build.json')).then(()=>true,()=>false)){const {record}=await verifyLoadedBuild(w);return {root,build:dir,...record,status:'already built'};}
+    for(const name of await readdir(join(root,'versions',w.current.id)))if(name==='build'||name.startsWith('.build-'))await rm(join(root,'versions',w.current.id,name),{recursive:true,force:true});
+    // Compile first, then build in a folder of its own that takes its place only when it is complete.
     const plan=w.manifest.format==='google-slides'?compileGoogleScene(w.scene,template):null;
-    await mkdir(dir);
+    const stage=join(root,'versions',w.current.id,'.build-'+randomUUID()),kept=removeOnStop(stage);await mkdir(stage);
     try {
       const artifacts={};
-      if(plan){await saveJson(join(dir,'google-requests.json'),{requests:plan.requests,writeControl:plan.writeControl});artifacts['google-requests.json']=hash(await readFile(join(dir,'google-requests.json')));}
-      else {await renderPptxScene(w.scene,join(dir,'deck.pptx'),{base:root,brand:brandContract});artifacts['deck.pptx']=hash(await readFile(join(dir,'deck.pptx')));}
+      if(plan){await saveJson(join(stage,'google-requests.json'),{requests:plan.requests,writeControl:plan.writeControl});artifacts['google-requests.json']=hash(await readFile(join(stage,'google-requests.json')));}
+      else {await renderPptxScene(w.scene,join(stage,'deck.pptx'),{base:root,brand:brandContract});artifacts['deck.pptx']=hash(await readFile(join(stage,'deck.pptx')));}
       const quality=await auditSceneQuality(w.scene,{...await qualityInputs(w),artifactDigest:digest(artifacts)});
-      await saveJson(join(dir,'quality-report.json'),quality);artifacts['quality-report.json']=hash(await readFile(join(dir,'quality-report.json')));
+      await saveJson(join(stage,'quality-report.json'),quality);artifacts['quality-report.json']=hash(await readFile(join(stage,'quality-report.json')));
       const record={version:w.current.id,sceneDigest:w.current.sceneDigest,format:w.manifest.format,artifacts,sourceCoverage,findings:quality.findings,qualityRevision:quality.revision,limitations:plan?.limitations??[],status:'unreviewed draft'};
-      await saveJson(join(dir,'build.json'),record);
+      await saveJson(join(stage,'build.json'),record);await rename(stage,dir);
       return {root,build:dir,...record};
-    }catch(error){await rm(dir,{recursive:true,force:true});throw error;}
+    }finally{await rm(stage,{recursive:true,force:true});kept();}
   });
 }
 export async function verifiedBuild(root) {

@@ -22,7 +22,7 @@ that columns are better than a supported native construction or approved icons.
 Consider a concrete asset candidate before choosing no asset, and say in the
 proposal what it is and why it was chosen or left out. There is no asset quota.
 Use the manifest's asset ID as a candidate's `assetId`. Record icons with `assets icon
-ICON_ID --id ASSET_ID --brand brand-contract.json`. Before building, run `assets check
+ICON_ID --project DIR --id ASSET_ID --brand brand-contract.json`. Before building, run `assets check
 --project DIR --design-project DIR` and resolve what it reports. For an icon, search
 the brand icon library and give the icon's ID as `ref` with `refType: "library-id"`,
 so the approved icon is exact. Propose with `--brand brand-contract.json` to have

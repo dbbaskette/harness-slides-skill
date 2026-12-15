@@ -1,10 +1,10 @@
 // Immutable native renders shared by preview, critique and design-bound review.
 // A bundle contains pixels and an editable artifact, never inspection/approval.
-import {readFile,writeFile,mkdir,readdir,rm,rename,cp,open,lstat} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,readdir,rm,rename,cp,lstat} from 'node:fs/promises';
 import {join,resolve,dirname,relative} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {hash,canonicalDigest,json,regularInside} from './common.mjs';
+import {hash,canonicalDigest,json,regularInside,removeOnStop,withLock} from './common.mjs';
 import {checkBrandSources} from './brand-contract.mjs';
 import {verifyBuiltAssets} from './assets.mjs';
 import {resolveFont} from './text-metrics.mjs';
@@ -52,8 +52,8 @@ export async function compositionRenderBundle(options,deps,render){
   if((await lstat(cache)).isSymbolicLink())throw new Error('Render cache must be a real directory');
   // --refresh draws again instead of reusing a bundle, for example to get a new Drive preview.
   if(options.slide&&!options.refresh)try{const dir=join(cache,id.wholeKey),record=await verify(dir);return {dir,record,reused:true};}catch{/* A selected render cannot trust a corrupt or missing whole-deck bundle. */}
-  const target=join(cache,id.key),lockPath=target+'.lock',lock=await open(lockPath,'wx',0o600).catch(e=>{if(e.code==='EEXIST')throw new Error('Native render is already in progress; retry after it finishes');throw e;});
-  try{
+  const target=join(cache,id.key);
+  return withLock(target+'.lock',async()=>{
     let record;try{if(options.refresh)throw new Error('refresh');record=await verify(target);}catch{await rm(target,{recursive:true,force:true});}
     let reused=Boolean(record);
     if(!record){
@@ -75,18 +75,18 @@ export async function compositionRenderBundle(options,deps,render){
           }
         }catch{/* An unverified bundle contributes no evidence. */}
       }
-      const stage=join(cache,'.stage-'+randomUUID());
+      const stage=join(cache,'.stage-'+randomUUID()),kept=removeOnStop(stage);
       try{
         const result=await render({...options,output:stage},{...deps,reuseImages:new Map(id.fingerprints.map((fp,i)=>[i+1,pixels.get(fp)]).filter(([,path])=>path))});
         const hashes={};for(const file of await files(stage))hashes[file]=hash(await readFile(join(stage,file)));
         record={schema:1,...id,original:stage,result,files:hashes};await writeFile(join(stage,'bundle.json'),JSON.stringify(record),{flag:'wx',mode:0o600});await rename(stage,target);
-      }catch(error){await rm(stage,{recursive:true,force:true});throw error;}
+      }catch(error){await rm(stage,{recursive:true,force:true});throw error;}finally{kept();}
     }
     return {dir:target,record,reused};
-  }finally{await lock.close();await rm(lockPath,{force:true});}
+  },{busy:'Native render is already in progress; retry after it finishes',waitMs:30_000});
 }
 export async function materializeRenderBundle(bundle,output,{slide}={}){
-  output=resolve(output);await mkdir(output,{mode:0o700});
+  output=resolve(output);await mkdir(output,{mode:0o700});const kept=removeOnStop(output);
   try{
     const result=relocate(bundle.record.result,bundle.record.original,output);result.reused=bundle.reused;
     result.renderEvidence={schema:1,shared:bundle.record.shared,deckSha256:bundle.record.result.deckSha256,slides:bundle.record.result.slides.map(s=>({id:s.id,number:s.number,fingerprint:bundle.record.fingerprints[s.number-1],imageSha256:bundle.record.files[relative(bundle.record.original,s.image)]}))};
@@ -98,5 +98,5 @@ export async function materializeRenderBundle(bundle,output,{slide}={}){
     if(slide){result.renderEvidence.slides=result.renderEvidence.slides.filter(s=>s.id===wanted.id);result.slides=[wanted];delete result.critic;delete result.contactSheet;delete result.contactSheetError;}
     // No critique or user decision is ever part of a cached bundle.
     await writeFile(join(output,'preview.json'),JSON.stringify(result,null,2)+'\n');return result;
-  }catch(error){await rm(output,{recursive:true,force:true});throw error;}
+  }catch(error){await rm(output,{recursive:true,force:true});throw error;}finally{kept();}
 }

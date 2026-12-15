@@ -1,9 +1,7 @@
 # Font screening and structured critique
 
 Use this path for typed-component and scene workspaces (`deck compile`,
-`workspace build`). Composed decks do not use it. Run commands from the
-returned runtime; the agent owns the reports and judgments. Users supply briefs
-and feedback, not JSON.
+`workspace build`). Composed decks do not use it.
 
 `deck compile` writes `quality-report.json` beside the scene, design report and
 brand contract. It shapes text using the exact regular/bold font files, wraps

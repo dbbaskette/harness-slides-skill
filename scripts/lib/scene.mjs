@@ -1,6 +1,7 @@
 import {validateSlideDecision} from './slide-decisions.mjs';
 import { chartPreview } from './chart-preview.mjs';
 import { digest, escape } from './common.mjs';
+import { alignOf, rightToLeft } from './text-metrics.mjs';
 
 export const defaultTheme = Object.freeze({
   font: 'Arial', background: '#FFFFFF', text: '#202124', accent: '#2867B2', muted: '#F0F2F5',
@@ -86,7 +87,7 @@ export function validateScene(scene) {
       if (!types.has(e.type) || Object.keys(e).some(k=>!['id','type','x','y','width','height',...(fields[e.type]??[])].includes(k))) throw new Error(`Unsupported element field/type in ${e.id}; do not silently drop it`);
       claim(e.id);
       for (const [k,max] of [['width',scene.canvas.width],['height',scene.canvas.height]]) positive(e[k],k,max);
-      for (const [k,max] of [['x',scene.canvas.width],['y',scene.canvas.height]]) if (!Number.isFinite(e[k]) || e[k]<0 || e[k]>max) throw new Error(`Invalid ${k}`);
+      for (const [k,max] of [['x',scene.canvas.width],['y',scene.canvas.height]]) if (!Number.isFinite(e[k]) || e[k]<0 || e[k]>max) throw new Error(`${e.id}: ${k} must be a number from 0 to ${max}`);
       if (e.x+e.width>scene.canvas.width+.01 || e.y+e.height>scene.canvas.height+.01) throw new Error(`${e.id} exceeds slide bounds`);
       if (e.color) color(e.color,theme); if (e.fill) color(e.fill,theme); if (e.stroke) color(e.stroke,theme);
       if (e.strokeWeight!==undefined) { positive(e.strokeWeight,'stroke weight',20); if (!e.stroke) throw new Error(`${e.id}: a stroke weight needs a stroke color`); }
@@ -145,13 +146,15 @@ export function sceneFindings(scene) {
 export function renderSceneHtml(scene, options) {
   return sceneRenderer(scene,options).html();
 }
-export function sceneRenderer(scene,{lazyImages=false}={}) {
+export function sceneRenderer(scene,{lazyImages=false,shapeInset}={}) {
   validateScene(scene); const t=themeFor(scene);
   // Code runs sit in one span with the words around them, so the flex box wraps them as one line of text.
   const mono=[...new Set([t.codeFont,...codeFallback])].map(f=>`'${f}'`).join(',')+',monospace';
   const words=e=>e.code?`<span>${textRuns(e).map(r=>r.code?`<code style="font-family:${mono};font-size:inherit">${escape(r.text)}</code>`:escape(r.text)).join('')}</span>`:escape(e.text??'');
+  // A composed deck's writer pads rectangles by the brand inset and starts plain text at the top of its box.
+  const composed=e=>shapeInset===undefined?'':e.type==='text'?';align-items:flex-start':['rect','roundRect'].includes(e.shape??'rect')?`;padding:${shapeInset}px`:'';
   const view=e=>{
-    const box=`left:${e.x}px;top:${e.y}px;width:${e.width}px;height:${e.height}px`, textStyle=`color:${color(e.color??'text',t)};font-size:${e.fontSize??(e.role==='title'?t.titleSize:t.bodySize)}px;font-weight:${e.bold?700:400};text-align:${e.align??'left'}${e.strike?';text-decoration:line-through':''}`;
+    const box=`left:${e.x}px;top:${e.y}px;width:${e.width}px;height:${e.height}px`, textStyle=`color:${color(e.color??'text',t)};font-size:${e.fontSize??(e.role==='title'?t.titleSize:t.bodySize)}px;font-weight:${e.bold?700:400};text-align:${alignOf(e)}${rightToLeft(e.text)?';direction:rtl':''}${e.strike?';text-decoration:line-through':''}`;
     if (e.type==='image') return `<img${lazyImages?' loading="lazy"':''} class="object" data-object-id="${e.id}" alt="${escape(e.alt)}" src="${escape(e.src)}" style="${box};object-fit:${e.fit??'contain'}">`;
     if (e.type==='line') return `<svg class="object" data-object-id="${e.id}" style="${box};overflow:visible" viewBox="0 0 ${e.width} ${e.height}"><defs><marker id="a-${e.id}" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6Z" fill="${color(e.color??'accent',t)}"/></marker></defs><line x1="${e.flipH?e.width:0}" y1="${e.flipV?e.height:0}" x2="${e.flipH?0:e.width}" y2="${e.flipV?0:e.height}" stroke="${color(e.color??'accent',t)}" stroke-width="${e.weight??2}"${e.dash?` stroke-dasharray="${e.dash==='dot'?'2 4':'8 5'}"`:''} ${e.arrow?`marker-end="url(#a-${e.id})"`:''}/></svg>`;
     if (e.type==='table') return `<table class="object" data-object-id="${e.id}" style="${box};${textStyle}">${(e.columnWidths??e.rows[0].map(()=>e.width/e.rows[0].length)).map(w=>`<col style="width:${w}px">`).join('')}${e.rows.map((row,i)=>`<tr>${row.map(c=>`<${i?'td':'th'} style="padding:${e.padding??3.6}px;color:${color(i?(e.color??'text'):(e.headerColor??e.color??'text'),t)};background:${color(i?(e.bodyFill??'background'):(e.headerFill??'muted'),t)}">${escape(c)}</${i?'td':'th'}>`).join('')}</tr>`).join('')}</table>`;
@@ -159,10 +162,10 @@ export function sceneRenderer(scene,{lazyImages=false}={}) {
       const palette = (e.colors ?? ['accent','#14837d','#c15528','#8464c0','#d59418','#536479','#b94d7c','#54824a']).map(value => color(value,t));
       return `<div class="object chart" data-kind="${e.chartType}" data-title="${escape(e.title ?? '')}" data-colors="${palette.join(',')}" data-ink="${t.text}" data-object-id="${e.id}" style="${box}">${chartPreview(e,palette,t.text)}</div>`;
     }
-    return `<div class="object text" data-object-id="${e.id}" style="${box};${textStyle};justify-content:${e.align==='center'?'center':e.align==='right'?'flex-end':'flex-start'};background:${e.fill?color(e.fill,t):'transparent'};${e.stroke?`border:${e.strokeWeight??1.5}px ${e.dash==='dot'?'dotted':e.dash?'dashed':'solid'} ${color(e.stroke,t)};`:''}border-radius:${shapeKinds[e.shape??'rect'][2]}">${words(e)}</div>`;
+    return `<div class="object text" data-object-id="${e.id}" style="${box};${textStyle};justify-content:${alignOf(e)==='center'?'center':(alignOf(e)==='right')===rightToLeft(e.text)?'flex-start':'flex-end'};background:${e.fill?color(e.fill,t):'transparent'};${e.stroke?`border:${e.strokeWeight??1.5}px ${e.dash==='dot'?'dotted':e.dash?'dashed':'solid'} ${color(e.stroke,t)};`:''}border-radius:${shapeKinds[e.shape??'rect'][2]}${composed(e)}">${words(e)}</div>`;
   };
   const section = s => `<section data-slide-id="${s.id}" aria-label="${escape(s.title)}">${s.elements.map(view).join('')}</section>`;
-  const html = (slides = scene.slides) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(scene.title)}</title><style>body{--code-font:${mono};background:#eee;margin:20px;font-family:${JSON.stringify(t.font)},sans-serif}section{position:relative;width:${scene.canvas.width}px;height:${scene.canvas.height}px;background:${t.background};margin:20px auto;overflow:hidden;box-shadow:0 2px 8px #0002}.object{position:absolute;box-sizing:border-box}.text{white-space:pre-wrap;display:flex;align-items:center;padding:3.6px;overflow:hidden}table{border-collapse:collapse;table-layout:fixed}td,th{padding:3.6px;border:1px solid #ccc}th{background:${t.muted}}.chart{overflow:auto}.chart svg{display:block}</style><p>Editable scene preview. Native editor metrics, charts and template artwork require final rendered review.</p>${slides.map(section).join('')}</html>`;
+  const html = (slides = scene.slides) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escape(scene.title)}</title><style>/* Files set 125% of the font's own line, about 1.15 of its size. */body{--code-font:${mono};background:#eee;margin:20px;font-family:${JSON.stringify(t.font)},sans-serif}section{position:relative;width:${scene.canvas.width}px;height:${scene.canvas.height}px;background:${t.background};margin:20px auto;overflow:hidden;box-shadow:0 2px 8px #0002}.object{position:absolute;box-sizing:border-box}.text{white-space:pre-wrap;display:flex;align-items:center;padding:3.6px;overflow:hidden;line-height:1.44}table{border-collapse:collapse;table-layout:fixed}td,th{padding:3.6px;border:1px solid #ccc}th{background:${t.muted}}.chart{overflow:auto}.chart svg{display:block}</style><p>Editable scene preview. Native editor metrics, charts and template artwork require final rendered review.</p>${slides.map(section).join('')}</html>`;
   return {html,section};
 }
 export function coverage(scene, required=[]) {

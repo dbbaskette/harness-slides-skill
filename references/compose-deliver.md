@@ -5,16 +5,17 @@ Give an independent reviewer only the preview directory where delegation is
 available and permitted. Otherwise review as `author`. Inspect `contact-sheet.png`
 and each native image.
 
-Fill the `critic.json` answer template. Include each slide once, eight boolean
-answers, a specific inspection note and a matching finding for each false
-answer only. Rank the three weakest slides even on a pass. Rate misleading
-or unreadable points critical, clear weaknesses major and other issues minor.
+Copy the answer template in `critic.json` to `answers.json` and fill it. Include
+each slide once, eight boolean answers, a specific inspection note and a matching
+finding for each false answer only. A slide that compares equals needs no single
+emphasis. Rank the three weakest slides even on a pass. Rate misleading or
+unreadable points critical, clear weaknesses major and other issues minor.
 
 ```sh
-node scripts/harness-slides.mjs compose critique --file PREVIEW_DIR --assessment critique.json
+node scripts/harness-slides.mjs compose critique --file PREVIEW_DIR --assessment answers.json
 ```
 
-Require current deck and image hashes and receipts. Regenerate legacy packets.
+The command checks the deck and images are unchanged and writes `critique.json`.
 Critical issues block delivery. Fix critical and major findings together,
 preserve wording and brand, preview again and repeat critique. Revert fixes
 that introduce defects. A clean inspection needs no invented changes.
@@ -25,11 +26,12 @@ For design-bound decks also run
 inspect and mark each image against the approved design, answer all criteria
 with `review --assessment` and run `design present`. Deliver `REVIEW/deck.pptx`.
 
-Log fixes and preview deck hash in `presentation-brief.md`. Show the sheet and
+Log fixes and the preview deck hash in `presentation-brief.md`. Show the sheet and
 images and [wait for acceptance](design-walkthrough.md#show-rendered-output-and-pause-again).
-For unbound work render the same build with
-`node scripts/harness-slides.mjs compose render --file NEW_DIR --output deck.pptx`.
+Otherwise deliver `PREVIEW_DIR/deck.pptx`, the exact file you critiqued. Do not
+render it again.
+
 For authorized [Google delivery](google-slides.md) use
-`drive import --file deck.pptx --name TITLE` on the reviewed file. Check every
+`drive import --file PREVIEW_DIR/deck.pptx --name TITLE`. Check every
 chart and confirm preservation live. Compositions lack hyperlinks. See
 [review](review.md) for design checks, PDF or editability.

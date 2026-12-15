@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFile, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { initWorkspace, loadWorkspace, saveScene, restoreVersion, buildWorkspace, workspaceStatus, verifiedBuild } from '../scripts/lib/workspace.mjs';
 import { install } from '../scripts/install.mjs';
@@ -28,7 +29,7 @@ test('studio supports object edits and rejects cross-origin, out-of-bounds and s
   const dir=await temporary(t),root=join(dir,'workspace');await initWorkspace({root,scene:await sceneFixture(),format:'pptx'});const studio=await startStudio({root});t.after(()=>studio.close());const base=studio.url.slice(0,-1),origin=new URL(base).origin;
   const state=await(await fetch(base+'/state')).json(),request={id:'story_title',fields:{x:52},expectedDigest:state.current.sceneDigest};
   const post=body=>fetch(base+'/edit',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
-  assert.equal((await post(request)).status,200);assert.equal((await post(request)).status,400);
+  assert.equal((await post(request)).status,200);assert.equal((await post(request)).status,409);
   assert.equal((await fetch(base+'/edit',{method:'POST',headers:{Origin:'https://untrusted.invalid','Content-Type':'application/json'},body:'{}'})).status,403);
   assert.equal((await fetch(origin+'/state')).status,404);
   // Edited words take code spans in backticks, as an author writes them, and lose them when the backticks go.
@@ -59,8 +60,10 @@ test('the installer installs engine packages on request and reports the outcome'
   const run=async(command,args,options)=>{calls.push({command,args,cwd:options.cwd});await mkdir(join(options.cwd,'node_modules'));await writeFile(join(options.cwd,'node_modules','.package-lock.json'),'{}');};
   assert.equal((await install({home,shared})).dependencies,'skipped');
   const first=await install({home,shared,dependencies:true,run});
-  assert.equal(first.dependencies,'installed');assert.deepEqual(calls,[{command:'npm',args:['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],cwd:first.runtime}]);
+  assert.equal(first.dependencies,'installed');assert.deepEqual(calls,[{command:'npm',args:['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],cwd:join(shared,'versions',first.versionId)}]);
   assert.equal((await install({home,shared,dependencies:true,run})).dependencies,'present');assert.equal(calls.length,1);
-  const other=join(dir,'other'),failed=await install({home:join(dir,'home2'),shared:other,dependencies:true,run:async()=>{throw new Error('registry unreachable');}});
-  assert.equal(failed.status,'installed');assert.match(failed.dependencies,/^failed: registry unreachable/);assert.match(failed.next,/npm ci --omit=dev --ignore-scripts/);
+  // A package install that fails installs nothing: exit 1, with what to do next.
+  const other=join(dir,'other');
+  await assert.rejects(install({home:join(dir,'home2'),shared:other,dependencies:true,run:async()=>{throw new Error('registry unreachable');}}),/was not installed.*registry unreachable.*Nothing was installed.*--skip-dependencies/);
+  assert.equal(existsSync(join(other,'current')),false);assert.equal(existsSync(join(dir,'home2','.claude/skills/harness-slides')),false);
 });

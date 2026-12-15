@@ -6,7 +6,13 @@ import {renderSceneHtml} from '../scripts/lib/scene.mjs';
 import {readFile,writeFile} from 'node:fs/promises';
 import {initWorkspace,loadWorkspace,saveScene,restoreVersion} from '../scripts/lib/workspace.mjs';
 import {startStudio} from '../scripts/lib/studio.mjs';
+import {editNote} from '../scripts/lib/studio-edits.mjs';
+import {compileCompositionFile} from '../scripts/lib/compose-file.mjs';
+import {loadCompositionProject} from '../scripts/lib/composition-project.mjs';
 import {sceneFixture,temporary} from './fixtures.mjs';
+
+// Chrome drops input that arrives in the first moments of a new frame; no person clicks that soon.
+const painted=page=>page.waitForTimeout(150);
 
 async function fixture(t) {
   const dir=await temporary(t),root=join(dir,'workspace'),scene=await sceneFixture();
@@ -48,8 +54,10 @@ test('a stale build and a restore from an altered historical scene both fail',as
   w.scene.slides[0].elements[0].text='Changed';
   const second=await saveScene({root,scene:w.scene,expectedDigest:w.current.sceneDigest});
   const response=await fetch(url+'build',{method:'POST',headers:{Origin:new URL(url).origin,'Content-Type':'application/json'},body:JSON.stringify({expectedDigest:w.current.sceneDigest})});
-  assert.equal(response.status,400);
-  assert.match((await response.json()).error,/Reload before building/);
+  assert.equal(response.status,409);
+  const refusal=await response.json();
+  assert.equal(refusal.stale,true);
+  assert.match(refusal.error,/Reload before building/);
   await writeFile(join(root,'versions',w.current.id,'scene.json'),JSON.stringify(w.scene));
   await assert.rejects(restoreVersion({root,id:w.current.id,expectedDigest:second.sceneDigest}),/Saved version changed/);
   assert.equal((await loadWorkspace(root)).versions.length,2);
@@ -57,13 +65,15 @@ test('a stale build and a restore from an altered historical scene both fail',as
 
 test('phone navigation, selection, failed edits and keyboard save preserve the working slide',{skip:process.env.HARNESS_BROWSER_TESTS!=='1'},async t=>{
   const {root,url}=await fixture(t);
-  const {chromium}=await import('playwright'),browser=await chromium.launch();
+  const {chromium}=await import('playwright'),browser=await chromium.launch({channel:process.env.HARNESS_BROWSER_CHANNEL});
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:820}});
   page.setDefaultTimeout(5000);
   await page.goto(url);
   const frame=page.frameLocator('#preview');
   const first=frame.locator('[data-object-id="story_input"]');
+  await first.waitFor();
+  await painted(page);
   await first.press('Enter');
   const picture=frame.locator('img');
   await picture.evaluate(img=>img.decode());
@@ -130,12 +140,14 @@ test('find, preview, drag, discard, save notes and download the current draft',{
   await initWorkspace({root,scene:await sceneFixture(),format:'pptx'});
   const studio=await startStudio({root});
   t.after(()=>studio.close());
-  const {chromium}=await import('playwright'),browser=await chromium.launch();
+  const {chromium}=await import('playwright'),browser=await chromium.launch({channel:process.env.HARNESS_BROWSER_CHANNEL});
   t.after(()=>browser.close());
   const page=await browser.newPage();
   page.setDefaultTimeout(6000);
   await page.goto(studio.url);
   const frame=page.frameLocator('#preview'),input=frame.locator('[data-object-id="story_input"]');
+  await input.waitFor();
+  await painted(page);
   await input.click();
   const field=page.locator('#text');
   await field.fill('Run `scope` <b>now</b>');
@@ -184,7 +196,7 @@ async function openEditor(t,scene) {
   await initWorkspace({root,scene,format:'pptx'});
   const studio=await startStudio({root});
   t.after(()=>studio.close());
-  const {chromium}=await import('playwright'),browser=await chromium.launch();
+  const {chromium}=await import('playwright'),browser=await chromium.launch({channel:process.env.HARNESS_BROWSER_CHANNEL});
   t.after(()=>browser.close());
   const page=await browser.newPage();
   page.setDefaultTimeout(8000);
@@ -194,6 +206,7 @@ async function openEditor(t,scene) {
   await page.goto(studio.url);
   const frame=page.frameLocator('#preview');
   await frame.locator('section.active').waitFor();
+  await painted(page);
   return {root,page,frame,url:studio.url};
 }
 const browserTest={skip:process.env.HARNESS_BROWSER_TESTS!=='1'};
@@ -327,4 +340,68 @@ test('the thumbnail inventory rejects images changed after the editor opened',as
   assert.equal((await fetch(url+src)).status,200);
   await writeFile(join(root,src),'changed');
   assert.equal((await fetch(url+src)).status,400);
+});
+
+test('only a newer saved version offers a reload, and a refusal names the slide and its words',browserTest,async t=>{
+  const {root,page,frame}=await openEditor(t,await example());
+  await frame.locator('[data-object-id="story_input"]').click();
+  await page.locator('#x').fill('9000');
+  await page.locator('#save').click();
+  await page.getByText(/^Slide 1, “Source documents”: x must be a number from 0 to 960$/).waitFor();
+  assert.equal(await page.locator('#reload').isVisible(),false);
+  await page.locator('#reset').click();
+  const w=await loadWorkspace(root);
+  w.scene.slides[0].notes='Saved elsewhere';
+  await saveScene({root,scene:w.scene,expectedDigest:w.current.sceneDigest});
+  await page.locator('#text').fill('My words');
+  await page.locator('#save').click();
+  await page.getByText(/someone saved/).waitFor();
+  assert.equal(await page.locator('#reload').isVisible(),true);
+});
+
+test('version notes say what changed and where, not object IDs',async()=>{
+  const scene=await example(),{slides}=scene,note=(...edits)=>editNote(scene,edits);
+  assert.equal(note({id:'story_title',fields:{text:'x'}}),'Edited title on slide 1');
+  assert.equal(note({id:slides[2].id,fields:{notes:'x'}}),'Edited notes on slide 3');
+  assert.equal(note({id:'story_input',fields:{x:1}},{id:slides[2].id,fields:{notes:'x'}}),'Edited 2 items on slides 1 and 3');
+});
+
+async function composed(t) {
+  const dir=await temporary(t),file=join(dir,'source.json'),root=join(dir,'compiled');
+  await writeFile(file,JSON.stringify({version:1,title:'Bäckerei 东京: plan',slides:[
+    {id:'steps_slide',title:'Two hands',sources:['brief:test'],canvas:{type:'stack',direction:'row',gap:'none',children:[{id:'step_bake',type:'box',text:'Bake'},{type:'spacer',weight:.3},{id:'step_send',type:'box',text:'Send'}]},connect:[{id:'edge_first',from:'step_bake',to:'step_send'}]},
+    {id:'chart_slide',title:'Measured costs',sources:['brief:test'],canvas:{id:'chart_data',type:'chart',kind:'bar',data:{categories:['North','South'],series:[{name:'Costs',values:[10,20]}]}}}
+  ]}));
+  await compileCompositionFile({file,output:root});
+  const studio=await startStudio({root});
+  t.after(()=>studio.close());
+  const post=(path,body)=>fetch(studio.url+path,{method:'POST',headers:{Origin:new URL(studio.url).origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  return {root,post,url:studio.url,state:async()=>(await fetch(studio.url+'state?editor')).json()};
+}
+
+test('a composed draft pads boxes as the file does, names connectors, and edits a chart title without inventing a source',async t=>{
+  const {root,post,state}=await composed(t),first=await state();
+  assert.match(first.preview,/data-object-id="step_bake"[^>]*;padding:16px"/);
+  assert.match(first.preview,/data-object-id="steps_slide_title"[^>]*;align-items:flex-start"/);
+  assert.equal(first.scene.slides[0].elements.find(e=>e.id==='edge_first').label,'Bake → Send');
+  const chart=first.scene.slides[1].elements.find(e=>e.id==='chart_data');
+  assert.equal(chart.data.source,'');
+  assert.equal(chart.data.title,'');
+  const saved=await post('edit',{expectedDigest:first.current.sceneDigest,id:chart.id,fields:{data:{...chart.data,title:'Cost by region'}}});
+  assert.equal(saved.status,200);
+  const w=await loadCompositionProject(root);
+  assert.equal(w.composition.slides[1].canvas.title,'Cost by region');
+  assert.equal(w.composition.slides[1].canvas.source,undefined);
+  assert.equal(w.current.note,'Edited chart on slide 2');
+});
+
+test('a download keeps a title in any script',async t=>{
+  const {post,url,state}=await composed(t),{current}=await state();
+  assert.equal((await post('build',{expectedDigest:current.sceneDigest})).status,200);
+  const header=(await fetch(url+'download?'+new URLSearchParams({version:current.id,digest:current.sceneDigest}))).headers.get('content-disposition');
+  assert.equal(decodeURIComponent(header.match(/filename\*=UTF-8''(\S+)/)[1]),'Bäckerei-东京-plan-v000001-draft.pptx');
+});
+
+test('opening a folder with no draft says which folder to pass',async t=>{
+  await assert.rejects(startStudio({root:join(await temporary(t),'nothing')}),/No draft to open in .*compose compile or workspace init/);
 });

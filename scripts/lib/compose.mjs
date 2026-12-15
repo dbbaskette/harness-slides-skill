@@ -2,7 +2,7 @@
 // The model chooses structure; this module owns arithmetic, fit and brand roles.
 import {validateScene,shapeKinds,codeSpans,defaultTheme} from './scene.mjs';
 import {brandTheme,validateBrandContract} from './brand-contract.mjs';
-import {resolveFont,measureText} from './text-metrics.mjs';
+import {resolveFont,measureText,unbreakable,alignOf,bullet,bulletHang} from './text-metrics.mjs';
 
 const idPattern=/^[a-zA-Z_][a-zA-Z0-9_-]{4,40}$/;
 const fields={
@@ -124,7 +124,7 @@ export function validateComposition(comp,contract,{collect}={}) {
   const dir=comp.direction;
   if(dir!==undefined) {
     if(!dir||typeof dir!=='object'||Array.isArray(dir))throw new Error('direction must be an object');
-    if(Object.keys(dir).some(k=>!['focal','neutral','meanings','motif'].includes(k)))throw new Error('unsupported direction field');
+    {const odd=Object.keys(dir).filter(k=>!['focal','neutral','meanings','motif'].includes(k));if(odd.length)throw new Error(`unsupported direction field ${odd.join(', ')}`);}
     if(dir.focal===undefined||dir.neutral===undefined)throw new Error('direction needs focal and neutral color roles');
     for(const key of ['focal','neutral'])if(!Object.hasOwn(colors,dir[key]))throw new Error(`direction.${key} must be a brand color role: ${Object.keys(colors).join(', ')}`);
     if(dir.focal===dir.neutral)throw new Error('direction.focal and direction.neutral must differ');
@@ -149,7 +149,7 @@ export function validateComposition(comp,contract,{collect}={}) {
     // Every problem on a slide is gathered, so one compile shows all of them.
     const found=[],attempt=check=>{try{check();}catch(error){found.push(error.message);}};
     if(!s||typeof s!=='object'||Array.isArray(s))throw new Error('each slide must be an object');
-    if(Object.keys(s).some(k=>!['id','title','sources','canvas','connect','notes','intent','layoutId','layout','subtitle','detail','picture','brief','caveat','source','provenance'].includes(k)))fail(s.id,'unsupported slide field');
+    {const odd=Object.keys(s).filter(k=>!['id','title','sources','canvas','connect','notes','intent','layoutId','layout','subtitle','detail','picture','brief','caveat','source','provenance'].includes(k));if(odd.length)fail(s.id,`unsupported slide field ${odd.join(', ')}`);}
     if(s.picture!==undefined&&s.layout===undefined)fail(s.id,'picture fills a template layout\'s picture slot; on a content slide use an image node in the canvas');
     claim(s.id,'slide');claim(`${s.id}_title`,s.id);
     attempt(()=>{if(!str(s.title))fail(s.id,'provide a slide title');if(ticked(s.title))fail(s.id,'a title is a plain-English claim: name the setting in words, and show the field, command or file name as a code span in the slide body');});
@@ -187,7 +187,7 @@ export function validateComposition(comp,contract,{collect}={}) {
       const where=`${s.id}/${n?.id??n?.type}`;
       if(!n||typeof n!=='object'||!fields[n.type])fail(where,'unknown node type');
       if(depth>8)fail(where,'nest at most 8 levels');
-      if(Object.keys(n).some(k=>!common.includes(k)&&!fields[n.type].includes(k)))fail(where,'unsupported node field; never silently drop content');
+      {const odd=Object.keys(n).filter(k=>!common.includes(k)&&!fields[n.type].includes(k));if(odd.length)fail(where,`unsupported node field ${odd.join(', ')} on a ${n.type}; never silently drop content`);}
       if(++nodes>80)fail(s.id,'use at most 80 nodes per slide');
       const needsId=['box','text','image','icon','badge','table','chart'].includes(n.type)||n.group;
       if(n.type==='metric')fail(where,'a metric needs an id, a value and a label, and nothing else');
@@ -306,7 +306,7 @@ export function validateComposition(comp,contract,{collect}={}) {
     if(s.connect!==undefined&&(!Array.isArray(s.connect)||s.connect.length>40))fail(s.id,'connect must be a list of at most 40 edges');
     for(const c of s.connect??[])attempt(()=>{
       if(!c||typeof c!=='object')fail(s.id,'each edge must be an object');
-      if(Object.keys(c).some(k=>!['id','from','to','label','arrow','color','route','style'].includes(k)))fail(s.id,'unsupported edge field');
+      {const odd=Object.keys(c).filter(k=>!['id','from','to','label','arrow','color','route','style'].includes(k));if(odd.length)fail(s.id,`unsupported edge field ${odd.join(', ')}`);}
       if(c.style!==undefined&&!Object.hasOwn(edgeStyles,c.style))fail(`${s.id}/${c.id}`,'edge style is solid, dashed or dotted');
       if(c.route!==undefined&&!['straight','elbow','curve'].includes(c.route))fail(`${s.id}/${c.id}`,'route is straight, elbow or curve');
       claim(c.id,`${s.id}/edge`);
@@ -336,20 +336,46 @@ async function measurer(contract,options) {
   const exact=Boolean(fonts.false&&fonts.true);
   // Text is author text, with code spans in backticks, or {text,code} as a scene element holds it.
   const parse=value=>typeof value==='string'?codeSpans(value):{text:value.text,code:value.code??[]};
-  const units=({text,code})=>{const out=[];let i=0;for(const c of text){out.push(c==='\n'?null:code.some(([a,b])=>i>=a&&i<b)?.6:/[MW@%]/.test(c)?.85:/[il., ']/.test(c)?.27:.53);i+=c.length;}return out;};
+  const units=({text,code})=>{const out=[];let i=0;for(const c of text){out.push(c==='\n'?null:code.some(([a,b])=>i>=a&&i<b)?.6:/[MW@%]/.test(c)?.85:/[il., ']/.test(c)?.27:/[\u1100-\u11FF\u2E80-\uA4CF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFF60]/.test(c)?1:.53);i+=c.length;}return out;};
+  // Each line of the text as [its units, the hanging indent it takes when it starts with a bullet]. The bullet itself is not a word.
+  const hung=(words,size)=>{const raw=words.text.split('\n'),lines=[[]];for(const u of units(words))u===null?lines.push([]):lines.at(-1).push(u);return lines.map((line,i)=>bullet.test(raw[i])?[line.slice(2),bulletHang(size)]:[line,0]);};
   const height=(value,style,width)=>{
     const words=parse(value),font=fonts[style.bold];
-    if(font)return measureText(words.text,{font,fontSize:style.size,width,height:1e6,code:words.code,codeFont:codeFonts[style.bold]}).requiredHeight;
-    const available=Math.max(1,width-7.2),lines=[[]];for(const u of units(words))u===null?lines.push([]):lines.at(-1).push(u);
-    return lines.reduce((n,line)=>n+Math.max(1,Math.ceil(line.reduce((w,u)=>w+u,0)*style.size/available)),0)*style.size*1.25+7.2;
+    if(font)return measureText(words.text,{font,fontSize:style.size,width,height:1e6,code:words.code,codeFont:codeFonts[style.bold],bullets:true,lineMultiple:style.lineMultiple}).requiredHeight;
+    const available=Math.max(1,width-7.2);
+    return hung(words,style.size).reduce((n,[line,hang])=>n+Math.max(1,Math.ceil(line.reduce((w,u)=>w+u,0)*style.size/Math.max(1,available-hang))),0)*style.size*(style.lineMultiple??1.25)+7.2;
   };
   // Natural single-line width including the text insets, for labels that must fit a gap.
   const width=(value,style)=>{
     const words=parse(value),font=fonts[style.bold];
-    if(font)return measureText(words.text,{font,fontSize:style.size,width:1e6,height:1e6,code:words.code,codeFont:codeFonts[style.bold]}).maxWidth+7.2;
-    return units(words).reduce((w,u)=>w+(u??0),0)*style.size+7.2;
+    if(font)return measureText(words.text,{font,fontSize:style.size,width:1e6,height:1e6,code:words.code,codeFont:codeFonts[style.bold],bullets:true}).maxWidth+7.2;
+    return hung(words,style.size).reduce((w,[line,hang])=>w+line.reduce((sum,u)=>sum+u,0)*style.size+hang,0)+7.2;
   };
-  return {height,width,exact,code,codeExact:()=>Boolean(codeFonts.false&&codeFonts.true)};
+  // The word that needs the most width, with that width and any hanging indent it stands behind. A word in a code span is measured in the code font.
+  const widest=(value,style)=>{
+    const all=parse(value);let at=0;
+    return all.text.split('\n').flatMap(line=>{const hang=bullet.test(line)?bulletHang(style.size):0,from=at;at+=line.length+1;
+      return unbreakable(line).filter(([a])=>!hang||a>0).map(([x,y])=>{const a=from+x,b=from+y,word=all.text.slice(a,b),code=all.code.filter(([x,y])=>y>a&&x<b).map(([x,y])=>[Math.max(x,a)-a,Math.min(y,b)-a]);return {word,width:width({text:word,code},style)+hang};});
+    }).sort((a,b)=>b.width-a.width)[0];
+  };
+  return {height,width,widest,exact,code,codeExact:()=>Boolean(codeFonts.false&&codeFonts.true)};
+}
+
+// Words that go into a template's own placeholders, measured at the size and in the style the template gives them.
+// Each item is {slide,object,label,text,box}; box is a placeholder as pptx-native.py describes it. A finding, never a refusal:
+// the template's font may differ from the contract's, and some templates let a title run over open space.
+export async function placeholderFit(contract,items,{fonts}={}) {
+  const measure=await measurer(contract,fonts),out=[];
+  if(items.some(i=>i.text.includes('`')))await measure.code();
+  for(const {slide,object,label,text,box} of items) {
+    const style={size:box.size,bold:box.bold,lineMultiple:box.lineMultiple},said=box.caps?text.toUpperCase():text;
+    const width=box.width-box.left-box.right+7.2,height=box.height-box.top-box.bottom+7.2;
+    const word=measure.widest(said,style),needs=measure.height(said,style,width),about=measure.exact?'':' By estimate, because the brand font was unavailable.';
+    const room=`${round(box.width)} by ${round(box.height)}pt at ${box.size}pt`;
+    if(word&&word.width>width+.5)out.push({slide,object,code:'measured-text-overflow',detail:`The word "${word.word}" in the ${label} is wider than the template's placeholder (${room}), so it breaks mid-word. Shorten it or choose another layout.${about}`});
+    else if(needs>height+.5)out.push({slide,object,code:'measured-text-overflow',detail:`The ${label} needs ${round(needs-7.2)}pt of height but the template's placeholder (${room}) leaves ${round(height-7.2)}pt. Shorten it or choose another layout, and look at the render.${about}`});
+  }
+  return out;
 }
 
 // The brand's own numbers, so fit can be planned instead of found by failed compiles.
@@ -508,9 +534,16 @@ export async function compileComposition(comp,contract,{fonts}={}) {
       // A word wider than its line would be broken mid-word by every renderer, so it is refused like any other shortfall.
       if(typeof n.text==='string'&&['text','box'].includes(n.type)) {
         const [,,,fx]=shapeKinds[n.shape??'rect'],room=n.type==='text'?rect.width:fx===1?rect.width-inset*2-reserveFor(n):rect.width*fx,st=style(n);
-        // A renderer may break at a space or a hyphen, never inside a word. A word in a code span is measured in the code font.
-        const all=codeSpans(n.text),word=[...all.text.matchAll(/[^\s-]+/g)].map(m=>{const a=m.index,b=a+m[0].length,code=all.code.filter(([x,y])=>y>a&&x<b).map(([x,y])=>[Math.max(x,a)-a,Math.min(y,b)-a]);return {w:m[0],width:measure.width({text:m[0],code},st)};}).sort((a,b)=>b.width-a.width)[0];
-        if(word&&word.width>room+.5){const message=`${s.id}/${n.id}: the word "${word.w}" needs ${round(word.width)}pt but the text is ${round(room)}pt wide; widen the node, shorten the word or split it where a reader would`;if(measure.exact){tight.push(message);return;}unverified(message);}
+        // A renderer may break at a space or a hyphen, never inside a word.
+        const word=measure.widest(n.text,st);
+        if(word&&word.width>room+.5){const message=`${s.id}/${n.id}: the word "${word.word}" needs ${round(word.width)}pt but the text is ${round(room)}pt wide; widen the node, shorten the word or split it where a reader would`;if(measure.exact){tight.push(message);return;}unverified(message);}
+      }
+      if(n.type==='table') {
+        // The same holds in each column of a table. Only the widest word of a column is reported, because it decides the column's width.
+        const wide=tableWidths(n,rect.width).flatMap((w,c)=>{const room=w-tableStyle.pad*2+7.2,word=n.rows.map((row,r)=>measure.widest(row[c],{size:tableStyle.size,bold:r===0})).filter(Boolean).sort((a,b)=>b.width-a.width)[0];
+          return word&&word.width>room+.5?[`${s.id}/${n.id}: the word "${word.word}" in column ${c+1} needs ${round(word.width-7.2)}pt but the column leaves ${round(Math.max(0,room-7.2))}pt; give the column a larger share in widths, shorten the word or split it where a reader would`]:[];});
+        if(wide.length&&measure.exact){tight.push(...wide);return;}
+        wide.forEach(unverified);
       }
       if(n.id)rects.set(n.id,rect);
       const own=n.group?[]:members;
@@ -661,15 +694,36 @@ export async function compileComposition(comp,contract,{fonts}={}) {
       if(s.source!==undefined||s.caveat!==undefined)area.height-=gap;
       if(!(area.height>inset*2))tight.push(`${s.id}: the subtitle, caveat and source leave no room for content; shorten or drop one`);
     }
-    put({id:`${s.id}_title`,type:'text',...titleBox,text:s.title,role:'title',fontSize:title.size,bold:title.bold,color:colors[title.colorRole]});
+    // Without a native template these boxes are the slide, so they must fit like any other. With one, the template's own
+    // placeholders hold the words, and checkLayouts measures them there.
+    const drawn=s.layout&&!d.nativeTemplate;
+    // A cover, section or closing slide has nothing below its words, so its title is set larger, on up to three lines,
+    // and the words stand together near the middle of the slide. Words too long for that are held to the ordinary title box.
+    let opening=null;
+    if(drawn) {
+      const body=roles[bodyRole],room=sl.contentBox.y+sl.contentBox.height-titleBox.y,below=['subtitle','detail'].filter(k=>s[k]!==undefined).reduce((sum,k)=>sum+measure.height(s[k],body,area.width)+inset,0);
+      for(const size of [Math.round(title.size*1.4),title.size]) {
+        const st={...title,size},height=measure.height(s.title,st,titleBox.width),word=measure.widest(s.title,st);
+        if(word?.width>titleBox.width+.5||height>measure.height('Ag\nAg\nAg',st,1e4)+.5||height+below>room)continue;
+        opening={size,y:titleBox.y+(room-height-below)*.42,height};break;
+      }
+      if(opening)titleBox={...titleBox,y:round(opening.y),height:round(opening.height)};
+      else titleFit(s,tight);
+      for(const [key,st,width] of [...(opening?[]:[['title',title,titleBox.width]]),['subtitle',roles[bodyRole],area.width],['detail',roles[bodyRole],area.width]]) {
+        const word=s[key]===undefined?null:measure.widest(s[key],st);
+        if(word&&word.width>width+.5)tight.push(`${s.id}/${key}: the word "${word.word}" needs ${round(word.width)}pt but the text is ${round(width)}pt wide; shorten the word or split it where a reader would`);
+      }
+    }
+    put({id:`${s.id}_title`,type:'text',...titleBox,text:s.title,role:'title',fontSize:opening?.size??title.size,bold:title.bold,color:colors[title.colorRole]});
     for(const item of furniture)put(item);
     if(s.layout) {
       // The native emitter writes these into the layout's subtitle placeholders; the geometry here serves other emitters.
-      const placeholders=[],body=roles[bodyRole];let y=sl.contentBox.y;
+      const placeholders=[],body=roles[bodyRole],top=opening?titleBox.y+titleBox.height+inset/2:sl.contentBox.y;let y=top;
       for(const key of ['subtitle','detail'])if(s[key]!==undefined){const height=measure.height(s[key],body,sl.contentBox.width);put({id:`${s.id}_${key}`,type:'text',x:sl.contentBox.x,y:round(y),width:sl.contentBox.width,height:round(height),...say(s[key]),fontSize:body.size,bold:body.bold,color:colors[body.colorRole]});placeholders.push(`${s.id}_${key}`);y+=height+inset;}
+      const lower=y-inset-top;if(drawn&&!opening&&placeholders.length&&lower>area.height+.5)tight.push(`${s.id}: the ${['subtitle','detail'].filter(k=>s[k]!==undefined).join(' and ')} need${placeholders.length>1?'':'s'} ${round(lower)}pt of height at ${body.size}pt but ${placeholders.length>1?'have':'has'} ${round(area.height)}pt; shorten the text`);
       // A picture goes into the layout's own picture slot, which gives it its place, shape and crop.
       const pictures=[];if(s.picture){put({id:`${s.id}_picture`,type:'image',x:0,y:0,width:sl.canvas.width,height:sl.canvas.height,src:s.picture.src,alt:s.picture.alt,fit:'cover'});pictures.push(`${s.id}_picture`);}
-      structure.layouts.push({slide:s.id,layout:s.layout,placeholders,...(pictures.length?{pictures}:{})});
+      structure.layouts.push({slide:s.id,layout:s.layout,placeholders,...(drawn?{drawn}:{}),...(pictures.length?{pictures}:{})});
     } else if(area.height>inset*2)place(inherit(s.canvas),area,null);
     if(!s.layout) {
       // A text an arrow points at is sized to its words, so the arrow meets them rather than the empty part of its slot.
@@ -678,7 +732,7 @@ export async function compileComposition(comp,contract,{fonts}={}) {
         const n=nodes.get(id),e=elements.find(x=>x.id===id);if(n?.type!=='text'||!e)continue;
         const st=style(n),h=measure.height(n.text,st,e.width),w=Math.min(e.width,measure.width(n.text,st)*1.04+2);
         if(h<e.height-.5)e.height=round(h);
-        if(w<e.width-.5){e.x=round(e.x+({center:(e.width-w)/2,end:e.width-w}[n.align]??0));e.width=round(w);}
+        if(w<e.width-.5){e.x=round(e.x+({center:(e.width-w)/2,right:e.width-w}[alignOf(e)]??0));e.width=round(w);}
         rects.set(id,{x:e.x,y:e.y,width:e.width,height:e.height});
       }
       // Words drawn over other words cannot be read, whatever was meant. Only the area the words cover counts, not empty padding.
@@ -688,7 +742,7 @@ export async function compileComposition(comp,contract,{fonts}={}) {
         const a=e.type==='shape'?{x:e.x+e.width*(1-fx)/2+pad,y:e.y+e.height*(1-fy)/2+pad,width:e.width*fx-pad*2,height:e.height*fy-pad*2}:e;
         if(!(a.width>7.2&&a.height>0))return null;
         const h=Math.min(a.height,measure.height(e,st,a.width)),w=Math.min(a.width,measure.width(e,st));
-        return {x:a.x+({center:(a.width-w)/2,right:a.width-w}[e.align]??0),y:e.type==='shape'?a.y+(a.height-h)/2:a.y,width:w,height:h};
+        return {x:a.x+({center:(a.width-w)/2,right:a.width-w}[alignOf(e)]??0),y:e.type==='shape'?a.y+(a.height-h)/2:a.y,width:w,height:h};
       };
       const worded=elements.map(e=>({e,r:reach(e)})).filter(x=>x.r);
       worded.forEach(({e:b,r:rb},j)=>{

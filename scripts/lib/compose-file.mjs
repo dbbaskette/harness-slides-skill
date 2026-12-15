@@ -6,10 +6,10 @@ import {iconIndexFor} from './icon-index.mjs';
 import {compileComposition} from './compose.mjs';
 import {checkBrandSources,neutralBrandContract} from './brand-contract.mjs';
 import {requireSceneDesign} from './design-session.mjs';
-import {digest,hash,recordedPath,regularInside} from './common.mjs';
+import {digest,hash,json,parseJson,recordedPath,regularInside,removeOnStop} from './common.mjs';
 import {splitPoints} from './compose-audit.mjs';
-import {refuse,refuseAll,compositionProblems} from './refusals.mjs';
-import {resolveCompositionAssets,iconAssetProblems,placeImages,verifyBuiltAssets} from './assets.mjs';
+import {notABuild,refuse,refuseAll,compositionProblems} from './refusals.mjs';
+import {resolveCompositionAssets,iconAssetProblems,imageProblems,placeImages,verifyBuiltAssets} from './assets.mjs';
 
 // What the composition asks of the brand's icon library and template, read straight from the file so it can be checked even when a slide does not compile.
 function requested(comp) {
@@ -37,29 +37,31 @@ async function approvedOutline(outline,project) {
   return load(path,`project.json names the outline ${manifest.outline}`);
 }
 
-export async function compileCompositionFile({file,brand,output,fonts,project,outline:outlineFile,'design-project':designProject,'asset-project':assetProject,section,register=true}) {
+export async function compileCompositionFile({file,brand,output,fonts,project,outline:outlineFile,'design-project':designProject,'asset-project':assetProject,section,'replace-edits':replaceEdits,register=true}) {
   if(!file)throw new Error('Provide --file composition.json, and a new --output directory to write the build');
   if(section&&!designProject)throw refuse('--section needs --design-project: a section is checked against the approved design',{code:'input-invalid'});
   const bytes=await readFile(file),brandBytes=brand?await readFile(brand):null;
-  const contract=brandBytes?JSON.parse(brandBytes):await neutralBrandContract();
+  const contract=brandBytes?parseJson(brandBytes,brand):await neutralBrandContract();
   await checkBrandSources(contract);
   // Images and icons named by asset ID resolve through the project's asset manifest, which is the design project's unless another is named.
-  const {comp,uses,icons,unresolved,problems}=await resolveCompositionAssets(JSON.parse(bytes),assetProject??designProject);let compiled;
-  try{compiled=await compileComposition(comp,contract,{fonts:fonts?JSON.parse(await readFile(fonts)):undefined});}catch(error){problems.push(...lines(error));}
+  const {comp,uses,icons,unresolved,problems}=await resolveCompositionAssets(parseJson(bytes,file),assetProject??designProject);let compiled;
+  try{compiled=await compileComposition(comp,contract,{fonts:fonts?await json(fonts):undefined});}catch(error){problems.push(...lines(error));}
   // Unknown or picture-only icons and unknown layouts are caught now, not when the deck is rendered, and alongside everything else.
   // An icon asset that did not resolve has already been reported, so its stand-in is not checked against the library.
   const native=await import('./pptx-native.mjs'),found=compiled?.structure??requested(comp),wanted={...found,icons:(found.icons??[]).filter(i=>!unresolved.has(i.id))};
   const getIndex=iconIndexFor(contract);
   try{await native.checkIcons(wanted,contract,getIndex);}catch(error){problems.push(...lines(error));}
-  try{await native.checkLayouts(wanted,contract);}catch(error){problems.push(...lines(error));}
+  // What a template's placeholders will not show, or not hold, is a finding: the structure carries it to the preview.
+  try{const notes=await native.checkLayouts(wanted,contract,{scene:compiled?.scene,fonts:fonts?await json(fonts):undefined});if(compiled&&notes?.length)compiled.structure.placeholderNotes=notes;}catch(error){problems.push(...lines(error));}
   problems.push(...await iconAssetProblems(icons,contract,getIndex));
+  if(compiled)problems.push(...await imageProblems(compiled.scene,{base:dirname(resolve(file)),uses}));
   // An approved sentence split across several nodes misleads a reader with no presenter, so a reading deck refuses it.
   const approvedSource=await approvedOutline(outlineFile,project),reading=(contract.medium.delivery??'reading')==='reading';
   const split=approvedSource?splitPoints(approvedSource.outline,comp):[];
   if(reading)problems.push(...split.map(f=>`${f.slide}: ${f.detail.replace(/^The approved point/,'the approved point')}`));
   if(problems.length)throw refuseAll(problems.length===1?problems[0]:`${problems.length} problems to fix:\n${problems.join('\n')}`,compositionProblems(problems,comp));
   const {scene,structure,report}=compiled;
-  const summary={slides:scene.slides.length,brandRevision:contract.revision,measurement:report.measurement,groups:structure.groups.length,connectors:structure.connectors.length,icons:structure.icons.length,room:Object.fromEntries(report.room.map(r=>[r.slide,`${r.needs} of ${r.has}`])),...(structure.adjusted?.length?{weightOverridden:structure.adjusted}:{}),...(structure.reading?.length?{readingSizeInLiveDeck:structure.reading.map(r=>`${r.slide}: ${r.nodes.length} items at ${r.size}pt`)}:{}),...(split.length?{splitPoints:split.map(f=>`${f.slide}: ${f.detail}`)}:{}),...(structure.supporting?{supportingColors:structure.supporting}:{})};
+  const summary={slides:scene.slides.length,brandRevision:contract.revision,measurement:report.measurement,groups:structure.groups.length,connectors:structure.connectors.length,icons:structure.icons.length,room:Object.fromEntries(report.room.map(r=>[r.slide,`${r.needs} of ${r.has}`])),...(structure.adjusted?.length?{weightOverridden:structure.adjusted}:{}),...(structure.reading?.length?{readingSizeInLiveDeck:structure.reading.map(r=>`${r.slide}: ${r.nodes.length} items at ${r.size}pt`)}:{}),...(split.length?{splitPoints:split.map(f=>`${f.slide}: ${f.detail}`)}:{}),...(structure.supporting?{supportingColors:structure.supporting}:{}),...(structure.placeholderNotes?{placeholders:structure.placeholderNotes.map(n=>`${n.slide}: ${n.detail}`)}:{})};
   const approved=designProject||output?await requireSceneDesign(scene,designProject,undefined,{section}):null;
   if(approved)summary.design={revision:approved.revision,scope:approved.scope,slides:approved.slides};
   if(!output)return {status:'fits; nothing written. Add a new --output directory to write the build',...summary};
@@ -73,15 +75,15 @@ export async function compileCompositionFile({file,brand,output,fonts,project,ou
   // The composition and brand are named relative to the build when both lie in the project; one from elsewhere stays absolute.
   output=resolve(output);const inputProject=project??designProject??assetProject,input=path=>recordedPath(output,path,inputProject);
   report.inputs={composition:{path:input(file),sha256:hash(bytes)},brand:brand?{path:input(brand),sha256:hash(brandBytes)}:{kind:'neutral defaults',revision:contract.revision},assets,...(approvedSource?{outline:{path:input(approvedSource.path),sha256:hash(approvedSource.bytes)}}:{})};
-  if(fonts)report.fonts=JSON.parse(await readFile(fonts,'utf8'));
+  if(fonts)report.fonts=await json(fonts);
   report.sceneDigest=digest(scene);report.structureDigest=digest(structure);report.project=recordedPath(output,project??output,project??output);
-  await mkdir(output,{mode:0o700});
+  await mkdir(output,{mode:0o700});const kept=removeOnStop(output);
   try {
     for(const [name,value] of [['scene.json',scene],['structure.json',structure],['compose-report.json',report],['brand-contract.json',contract],['composition.json',source]])
       await writeFile(join(output,name),JSON.stringify(value,null,2)+'\n',{flag:'wx',mode:0o600});
     await write(output);
-    if(register)await (await import('./composition-project.mjs')).registerComposition({output,project:project??output,designProject});
-  } catch(error){await rm(output,{recursive:true,force:true});throw error;}
+    if(register)await (await import('./composition-project.mjs')).registerComposition({output,project:project??output,designProject,replaceEdits});
+  } catch(error){await rm(output,{recursive:true,force:true});throw error;}finally{kept();}
   return {output,project:project??output,sceneDigest:report.sceneDigest,...summary};
 }
 
@@ -89,7 +91,7 @@ export async function compileCompositionFile({file,brand,output,fonts,project,ou
 // The manifest owns the title and the direction; a part that disagrees is refused rather than silently overridden.
 export async function mergeCompositionFiles({file,output}) {
   if(!file||!output)throw new Error('Provide --file parts.json and a new --output composition.json');
-  const manifest=JSON.parse(await readFile(file,'utf8')),base=dirname(resolve(file));
+  const manifest=await json(file),base=dirname(resolve(file));
   if(!manifest||typeof manifest!=='object'||Object.keys(manifest).some(k=>!['title','direction','parts'].includes(k)))throw new Error('parts.json takes title, direction and parts');
   if(typeof manifest.title!=='string'||!manifest.title.trim())throw new Error('parts.json needs the deck title');
   if(!Array.isArray(manifest.parts)||!manifest.parts.length||manifest.parts.length>40||manifest.parts.some(p=>typeof p!=='string'||!p.trim()))throw new Error('parts.json lists 1–40 section files in deck order');
@@ -114,7 +116,7 @@ export async function mergeCompositionFiles({file,output}) {
 // Render a folder written by compileCompositionFile. A brand with a native template gets the native emitter.
 export async function renderCompositionDir({file,output}) {
   if(!file||!output)throw new Error('Provide --file COMPILED_DIR and a new --output deck.pptx');
-  const dir=resolve(file),load=async name=>JSON.parse(await readFile(join(dir,name),'utf8'));
+  const dir=resolve(file),load=name=>json(join(dir,name)).catch(error=>{throw error.code==='ENOENT'?notABuild(dir,name):error;});
   const scene=await load('scene.json'),structure=await load('structure.json'),brand=await load('brand-contract.json');
   await verifyBuiltAssets(dir);
   if(structure.icons?.length&&!brand.design.nativeTemplate)throw new Error('This composition uses icons, which need a brand with a native template');

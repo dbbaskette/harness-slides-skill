@@ -1,10 +1,10 @@
 // The project asset manifest: every supplied image, brand icon and generated artwork a deck may use, under a stable ID,
 // with its hash, alt text, source and any usage restrictions. Paths are kept relative to the project, so the record survives a move.
-import {readFile,writeFile,mkdir,rename,rm,open,lstat,realpath} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,rename,rm,lstat,realpath} from 'node:fs/promises';
 import {join,resolve,relative,dirname,basename,extname,isAbsolute,sep} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {iconIndexFor,nativeIcon} from './icon-index.mjs';
-import {hash,regularInside} from './common.mjs';
+import {hash,regularInside,withLock} from './common.mjs';
 import {refuse,refuseAll} from './refusals.mjs';
 
 export const manifestPath='.harness-slides/assets.json';
@@ -45,19 +45,14 @@ async function readManifest(base){
 async function update(base,change){
   const dir=join(base,'.harness-slides');await mkdir(dir,{recursive:true,mode:0o700});
   const st=await lstat(dir);if(!st.isDirectory()||st.isSymbolicLink())throw refuse('.harness-slides must be a real directory',{code:'input-invalid'});
-  const lock=join(dir,'assets.lock');let handle;
-  for(let tries=0;!handle;tries++){
-    try{handle=await open(lock,'wx',0o600);}
-    catch(error){if(error.code!=='EEXIST')throw error;if(tries>=60)throw refuse('Another asset command holds .harness-slides/assets.lock',{code:'assets-busy'});await new Promise(done=>setTimeout(done,50));}
-  }
-  try{
+  return withLock(join(dir,'assets.lock'),async()=>{
     const m=await readManifest(base),result=await change(m);
     if(result.status!=='unchanged'){
       const temp=join(dir,`${randomUUID()}.tmp`);
       try{await writeFile(temp,JSON.stringify(m,null,2)+'\n',{flag:'wx',mode:0o600});await rename(temp,join(base,manifestPath));}finally{await rm(temp,{force:true});}
     }
     return {...result,manifest:manifestPath};
-  }finally{await handle.close();await rm(lock,{force:true});}
+  },{busy:'Another asset command holds .harness-slides/assets.lock',code:'assets-busy'});
 }
 // Keeps the recorded time when nothing else changed, so a repeat reports itself as unchanged.
 function put(m,entry){
@@ -277,6 +272,16 @@ export async function iconAssetProblems(icons,contract,getIndex=iconIndexFor(con
 
 // The images of a compiled scene. Every local source and manifest asset is copied into
 // OUTPUT/assets and named relatively, so the build and its previews resolve it wherever the project goes.
+// A picture the native writer cannot embed is found at compile, with the other problems, whatever its file is called.
+// A file that is missing is placeImages' to report.
+export async function imageProblems(scene,{base,uses=new Map()}) {
+  const problems=[];
+  for(const s of scene.slides)for(const e of s.elements)if(e.type==='image'&&!/^https?:/.test(e.src)) {
+    const use=uses.get(e.id);let bytes;try{bytes=await readFile(use?.path??resolve(base,e.src));}catch{continue;}
+    if(!await image(bytes))problems.push(`${s.id}/${e.id}: ${use?.source??e.src} is not a PNG, JPEG or GIF image; convert it to PNG first`);
+  }
+  return problems;
+}
 export async function placeImages(scene,{base,uses=new Map()}){
   const assets=[],copies=new Map(),files=new Map();
   async function imageFile(path) {

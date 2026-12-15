@@ -1,14 +1,15 @@
 // Build, render and screen a compiled composition so each slide can be seen and fixed while its design is fresh.
-import {readFile,writeFile,mkdir,rm,copyFile,lstat} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
+import {randomUUID} from 'node:crypto';
+import {readFile,writeFile,mkdir,rm,rename,copyFile,lstat,realpath} from 'node:fs/promises';
+import {join,resolve,relative} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {auditSceneQuality} from './slide-quality.mjs';
 import {renderCompositionDir} from './compose-file.mjs';
 import {importDeck,updateDeck,exportPdf,previewPrefix} from '../google-drive-deck.mjs';
 import {poolPreview,assertReceiptCurrent,poolRemoteCurrent,poolSize} from './preview-pool.mjs';
-import {hash,regularInside,digest,exec,probe,mapLimit} from './common.mjs';
+import {hash,json,regularInside,digest,exec,probe,mapLimit,toolFailure,sandboxHint} from './common.mjs';
 import {requireSceneDesign} from './design-session.mjs';
-import {refuse} from './refusals.mjs';
+import {notABuild,refuse} from './refusals.mjs';
 import {themeFor,color} from './scene.mjs';
 import {contrastRatio as contrast} from './compose.mjs';
 import {writeContactSheet} from './contact-sheet.mjs';
@@ -39,11 +40,15 @@ export async function screenComposition({scene,structure={groups:[],connectors:[
   // Cover, section and closing slides are text by design and repeat on purpose.
   // A content slide that only borrows the template's subtitle line is still a content slide.
   const templated=new Set((structure.layouts??[]).filter(l=>l.layout!=='@subtitled').map(l=>l.slide));
+  // A template places these words itself, so the scene's boxes say nothing about fit or overlap there. The compiler measures
+  // the template's own placeholders instead. Without a template the scene's boxes are the slide, and both findings stand.
+  const placed=new Set((structure.layouts??[]).filter(l=>l.layout!=='@subtitled'&&!l.drawn).map(l=>l.slide));
   for(const id of structure.unspoken??[])findings.push({slide:id,severity:'info',code:'no-notes',detail:'This deck is presented live and the slide has no speaker notes. Say what the presenter says here and name the source behind the claim.'});
   for(const r of structure.reading??[])findings.push({slide:r.slide,severity:'warn',code:'reading-size-in-live-deck',detail:`${r.nodes.length} text items here are set at ${r.size}pt, the reading size, in a deck delivered live at ${r.live}pt. Cut words, split the slide or restructure instead of shrinking the type.`});
   for(const u of structure.unverifiedFit??[])findings.push({slide:u.slide,object:u.id,severity:'warn',code:'unverified-fit',detail:`${u.detail}. The brand font was unavailable, so this was measured by estimate: look at the render.`});
   for(const a of structure.adjusted??[])findings.push({slide:a.slide,object:a.id,severity:'warn',code:'weight-overridden',detail:`${a.id} was given ${a.got}pt, not the ${a.asked}pt its weight asked for, because its content or a neighbour's needs more room. If the proportion is the point, use empty boxes or less text.`});
-  for(let i=findings.length-1;i>=0;i--)if(templated.has(findings[i].slide)&&['text-only','similar-geometry','density','measured-text-overflow','title-value-needs-support','content-collision'].includes(findings[i].code))findings.splice(i,1);
+  for(let i=findings.length-1;i>=0;i--)if(templated.has(findings[i].slide)&&['text-only','similar-geometry','density','title-value-needs-support'].includes(findings[i].code)||placed.has(findings[i].slide)&&['measured-text-overflow','content-collision'].includes(findings[i].code))findings.splice(i,1);
+  for(const n of structure.placeholderNotes??[])findings.push({slide:n.slide,object:n.object,severity:'warn',code:n.code,detail:n.detail});
   // Words over a picture are deliberate here: the compiler has already refused any that lack a filled box behind them.
   const pictures=new Set(scene.slides.flatMap(s=>s.elements.filter(e=>e.type==='image').map(e=>`${s.id}/${e.id}`)));
   for(let i=findings.length-1;i>=0;i--){const f=findings[i];if(f.code==='content-collision'&&[f.object,...(f.relatedObjects??[])].some(id=>pictures.has(`${f.slide}/${id}`)))findings.splice(i,1);}
@@ -103,7 +108,7 @@ export async function screenComposition({scene,structure={groups:[],connectors:[
 export const criticQuestions=[
   'After three seconds, is the main point clear, and is it the claim in the title?',
   'Does the eye land first on the element that carries the point?',
-  'Is there exactly one emphasis?',
+  'Is there one clear emphasis, or none where the slide compares equals?',
   'Does every element support the title?',
   'Is each label inside or right beside what it names?',
   'Is the space balanced, with nothing stranded or crowded?',
@@ -117,9 +122,31 @@ export async function recordCritique({file,assessment}) {
   if(!file||!assessment)throw new Error('Provide --file PREVIEW_DIR and --assessment critique.json');
   const dir=resolve(file),packet=JSON.parse(await readFile(join(dir,'critic.json'),'utf8').catch(()=>{throw new Error('No critic packet here; run compose preview on the whole deck, without --slide');}));
   await verifyCriticPacket(dir,packet);
-  const record=assessCompositionCritique(packet,JSON.parse(await readFile(assessment,'utf8'))),blocked=record.critical>0;
-  await writeFile(join(dir,'critique.json'),JSON.stringify(record,null,2)+'\n',{flag:'wx',mode:0o600}).catch(error=>{throw new Error(error.code==='EEXIST'?'This render already has a critique; fix the slides, preview again and critique the new render':error.message);});
+  // critique.json here is this command's own record, or the answers themselves when they were written to that name. A record
+  // can be replaced only when it was carried over from an earlier preview of the same pictures.
+  const target=join(dir,'critique.json'),given=await json(assessment),held=await json(target).catch(error=>{if(error.code==='ENOENT')return null;throw error;}),carried=held?.carriedFrom!==undefined;
+  const answers=held&&held.packetDigest===undefined&&await realpath(assessment)===await realpath(target);
+  if(held&&!answers&&!carried)throw new Error(held.packetDigest===undefined?`${target} holds answers that are not recorded yet; give it as --assessment, or move it away`:'This render already has a critique; fix the slides, preview again and critique the new render');
+  const record=assessCompositionCritique(packet,given),blocked=record.critical>0;
+  await saveCritique(target,record);
   return {critique:join(dir,'critique.json'),reviewer:record.reviewer,critical:record.critical,major:record.major,minor:record.minor,status:record.status,next:blocked?'Do not deliver. Fix each critical finding, preview the deck again and have the new render critiqued.':record.major?'Fix the major findings in one pass, then preview again. Undo any fix that causes a new finding.':'Clear to show the user.'};
+}
+
+async function saveCritique(target,record){
+  const temporary=`${target}.${randomUUID()}.tmp`;
+  try{await writeFile(temporary,JSON.stringify(record,null,2)+'\n',{flag:'wx',mode:0o600});await rename(temporary,target);}finally{await rm(temporary,{force:true});}
+}
+// A new preview of the same deck with the same pictures keeps the critique made of them: nothing it judged has changed.
+// Returns its status, or undefined when there is none to keep.
+async function keepCritique(from,dir,packet){
+  if(!from||resolve(from)===resolve(dir))return undefined;
+  try{
+    const [earlier,receipt]=await Promise.all(['critic.json','critique.json'].map(name=>json(join(from,name)))),seen=p=>digest([p.deckSha256,p.buildBinding,p.questions,p.slides.map(s=>[s.id,s.number,s.imageSha256])]);
+    if(receipt.packetDigest!==digest(earlier)||seen(earlier)!==seen(packet))return undefined;
+    const {deckSha256,reviewer,slides,findings,weakest}=receipt,record=assessCompositionCritique(packet,{deckSha256,reviewer,slides,findings,weakest});
+    await saveCritique(join(dir,'critique.json'),{...record,recordedAt:receipt.recordedAt,carriedFrom:receipt.carriedFrom??receipt.packetDigest});
+    return `${record.status}; kept from the earlier preview, whose deck and pictures are the same`;
+  }catch{return undefined;}
 }
 
 export function assessCompositionCritique(packet,given){
@@ -164,7 +191,7 @@ export async function previewComposition(options,deps={}){
   if(!options.file||!options.output)throw new Error('Provide --file COMPILED_DIR and a new --output directory');
   try{await lstat(options.output);throw new Error('Preview output already exists; choose a new directory');}catch(error){if(error.code!=='ENOENT')throw error;}
   if(options.section&&!options['design-project'])throw refuse('--section needs --design-project: a section is checked against the approved design',{code:'input-invalid'});
-  const scene=JSON.parse(await readFile(join(options.file,'scene.json'),'utf8'));
+  const scene=await json(join(options.file,'scene.json')).catch(error=>{throw error.code==='ENOENT'?notABuild(resolve(options.file),'scene.json'):error;});
   const approved=options['design-project']?await requireSceneDesign(scene,options['design-project'],undefined,{section:options.section}):null;
   if(options.slide&&!scene.slides.some(s=>s.id===options.slide))throw new Error(`No slide ${options.slide}; choose one of ${scene.slides.map(s=>s.id).join(', ')}`);
   if((options['new-preview-file']||options['pool-size']!==undefined)&&(options.renderer??'google')!=='google')throw refuse('--new-preview-file and --pool-size choose how a Google preview is kept: give them with --renderer google',{code:'input-invalid'});
@@ -177,12 +204,27 @@ export async function previewComposition(options,deps={}){
   if(approved)result.design={revision:approved.revision,scope:approved.scope,slides:approved.slides};else delete result.design;
   // A reused render keeps its pictures, but a pool file that has since shown another preview no longer belongs to it.
   if(bundle.reused&&result.pool&&!await poolRemoteCurrent({fileId:result.fileId,pool:result.pool},deps.google)){for(const key of ['fileId','url','pool','next'])delete result[key];result.remoteReplaced='The preview pool file this render used now shows a newer preview, so its Drive link is left out. These images still show this build; preview with --refresh for a new Drive link.';}
-  const {compositionBinding,recordCompositionArtifact}=await import('./composition-project.mjs');
+  const {compositionBinding,noteCompositionArtifact,recordedPreview}=await import('./composition-project.mjs');
   result.buildBinding=await compositionBinding(options.file);
-  if(!options.slide){const packet=JSON.parse(await readFile(join(options.output,'critic.json'),'utf8'));packet.buildBinding=result.buildBinding;await writeFile(join(options.output,'critic.json'),JSON.stringify(packet,null,2)+'\n');}
+  // A single-slide preview is a look at work in progress: the project keeps naming its whole-deck preview, with its critique.
+  if(!options.slide){
+    const packet=await json(join(options.output,'critic.json'));packet.buildBinding=result.buildBinding;await writeFile(join(options.output,'critic.json'),JSON.stringify(packet)+'\n');
+    if(options.register!==false){
+      const project=options.project??resolve(options.file,(await json(join(options.file,'compose-report.json'))).project??'.');
+      const critique=await keepCritique(await recordedPreview(project,options.file).catch(()=>null),options.output,packet);if(critique)result.critique=critique;
+      const registration=await noteCompositionArtifact(project,options.file,'preview',{path:resolve(options.output),remote:result.fileId?{fileId:result.fileId,url:result.url,...(result.pool?{pool:result.pool}:{})}:null});if(registration)result.registration=registration;
+    }
+  }
   await writeFile(join(options.output,'preview.json'),JSON.stringify(result,null,2)+'\n');
-  if(options.register!==false)await recordCompositionArtifact(options.project??resolve(options.file,JSON.parse(await readFile(join(options.file,'compose-report.json'),'utf8')).project??'.'),options.file,'preview',{path:resolve(options.output),remote:result.fileId?{fileId:result.fileId,url:result.url,...(result.pool?{pool:result.pool}:{})}:null});
   return result;
+}
+
+// What compose preview prints: what its caller opens or acts on. Files are named inside output. The rest is in preview.json.
+export function previewSummary(result){
+  const name=path=>relative(result.output,path),named=key=>result[key]?{[key]:name(result[key])}:{},same=key=>result[key]?{[key]:result[key]}:{};
+  return {output:result.output,deck:name(result.deck),...named('contactSheet'),...same('contactSheetError'),...named('critic'),...same('critique'),repair:result.repair,
+    ...(result.fileId?{url:result.url,...(result.pool?{receipt:result.pool.receipt}:{}),next:result.next}:{}),...same('remoteReplaced'),...same('registration'),
+    slides:result.slides.map(s=>({id:s.id,image:name(s.image),...(s.findings.length?{findings:s.findings}:{})}))};
 }
 
 export const poolNext=pool=>`Preview pool file ${pool.slot} of ${pool.size} in ${pool.folder.url}; a later preview replaces it. To replace only this file while it still shows this render: --file-id ${pool.receipt}`;
@@ -196,7 +238,7 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
   if(wanted===-1)throw new Error(`No slide ${slide}; choose one of ${scene.slides.map(s=>s.id).join(', ')}`);
   // With --design-project the build is checked against the design approved now, before anything is rendered or uploaded.
   const approved=designProject?await requireSceneDesign(scene,designProject,undefined,{section}):null;
-  const tool=async(command,args,options,call=run)=>{try{return await call(command,args,options);}catch(error){throw new Error(error.code==='ENOENT'?'Poppler (pdfinfo, pdftoppm) is required to turn the render into images: brew install poppler':String(error.message).split('\n')[0]);}};
+  const tool=async(command,args,options,call=run)=>{try{return await call(command,args,options);}catch(error){throw new Error(error.code==='ENOENT'?'Poppler (pdfinfo, pdftoppm) is required to turn the render into images: brew install poppler, or set HARNESS_PDFINFO and HARNESS_PDFTOPPM to their paths':`${command} failed (${toolFailure(error)})`);}};
   // Check the image tools before anything is uploaded, so a missing tool cannot strand a Drive file.
   const pdfinfo=customPdfinfo||process.env.HARNESS_PDFINFO||'pdfinfo',pdftoppm=customPdftoppm||process.env.HARNESS_PDFTOPPM||'pdftoppm';const asked=(command,args,options)=>probe(run,command,args,options);await tool(pdfinfo,['-v'],{timeout:15000},asked);await tool(pdftoppm,['-v'],{timeout:15000},asked);
   output=resolve(output);await mkdir(output,{mode:0o700});let remote=null;
@@ -215,11 +257,11 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
         catch(error){remote=leased;throw error;}
       }
     } else {
-      const soffice=customSoffice||process.env.HARNESS_SOFFICE||'soffice',profile=join(output,'.office-profile');
-      try{await run(soffice,[`-env:UserInstallation=${pathToFileURL(profile).href}`,'--headless','--convert-to','pdf','--outdir',output,deck],{timeout:120000,maxBuffer:1024*1024});}
-      catch(error){throw new Error(error.code==='ENOENT'?'LibreOffice (soffice) is not installed. Use --renderer google, or install LibreOffice for offline previews.':`Local render failed: ${String(error.message).split('\n')[0]}`);}
+      const soffice=customSoffice||process.env.HARNESS_SOFFICE||'soffice',profile=join(output,'.office-profile');let drawn;
+      try{drawn=await run(soffice,[`-env:UserInstallation=${pathToFileURL(profile).href}`,'--headless','--convert-to','pdf','--outdir',output,deck],{timeout:120000,maxBuffer:1024*1024});}
+      catch(error){throw new Error(error.code==='ENOENT'?'LibreOffice (soffice) is not installed. Use --renderer google, install LibreOffice for offline previews, or set HARNESS_SOFFICE to its path.':`Local render failed: LibreOffice ${toolFailure(error)}. ${sandboxHint('LibreOffice')}.`);}
       finally{await rm(profile,{recursive:true,force:true});}
-      if(!await readFile(pdf).then(()=>true,()=>false))throw new Error('LibreOffice finished without writing a PDF; open the deck to check it');
+      if(!await readFile(pdf).then(()=>true,()=>false))throw new Error(`LibreOffice finished without writing a PDF (${toolFailure({code:0,...drawn})}); open the deck to check it. ${sandboxHint('LibreOffice')}.`);
     }
     const pages=Number((await tool(pdfinfo,[pdf],{timeout:30000,maxBuffer:1024*1024})).stdout.match(/^Pages:\s+(\d+)/m)?.[1]);
     if(!Number.isInteger(pages))throw new Error('Could not read the page count of the render');
@@ -248,9 +290,9 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
       const briefs=new Map((structure.briefs??[]).map(b=>[b.slide,b]));
       review.critic=join(output,'critic.json');
       await writeFile(review.critic,JSON.stringify({schema:2,deckSha256,...(review.contactSheet?{contactSheet:'contact-sheet.png'}:{}),questions:criticQuestions,grades,
-        instructions:'For a reviewer who did not write these slides. Look at the contact sheet for the deck as a whole, then each image at full size. Answer every question for every slide; each no is a finding with a severity and one sentence on what is wrong. Judge only what is visible. Do not propose changes to brand colors or to what a slide says.',
-        slides:await Promise.all(slides.map(async s=>({number:s.number,id:s.id,title:s.title,image:s.image.split(/[\\/]/).at(-1),imageSha256:hash(await readFile(s.image)),...(briefs.get(s.id)?.relation?{relation:briefs.get(s.id).relation}:{}),rhythm:briefs.get(s.id)?.rhythm??'dense'}))),
-        answer:{deckSha256,reviewer:'independent|author',slides:slides.map(s=>({id:s.id,answers:Array(8).fill(null),note:'What you inspected on this slide; use true/false for every question.'})),findings:[{slide:'SLIDE_ID',question:1,severity:'critical|major|minor',note:'What is wrong, in a sentence.',fix:'Optional: what would fix it.'}],weakest:['up to three slide IDs']}},null,2)+'\n',{flag:'wx',mode:0o600});
+        instructions:'For a reviewer who did not write these slides. Look at the contact sheet for the deck as a whole, then each image at full size. Answer every question for every slide; a focal of null means the slide compares equals and needs no emphasis. Each no is a finding with a severity and one sentence on what is wrong. Judge only what is visible. Do not propose changes to brand colors or to what a slide says.',
+        slides:await Promise.all(slides.map(async s=>({number:s.number,id:s.id,title:s.title,image:s.image.split(/[\\/]/).at(-1),imageSha256:hash(await readFile(s.image)),...(briefs.get(s.id)?.relation?{relation:briefs.get(s.id).relation,focal:briefs.get(s.id).focal??null}:{}),rhythm:briefs.get(s.id)?.rhythm??'dense'}))),
+        answer:{deckSha256,reviewer:'independent|author',slides:[{id:'SLIDE_ID, once for every slide',answers:'eight true or false values, in the order of the questions',note:'What you inspected on this slide, in a sentence.'}],findings:[{slide:'SLIDE_ID',question:1,severity:'critical|major|minor',note:'What is wrong, in a sentence.',fix:'Optional: what would fix it.'}],weakest:['up to three slide IDs']}})+'\n',{flag:'wx',mode:0o600});
     }
     const repair=repairClusters(slides);
     const result={schema:1,output,deck,deckSha256,...review,repair,...(approved?{design:{revision:approved.revision,scope:approved.scope,slides:approved.slides}}:{}),renderer:renderer==='google'?'Google Slides PDF export':'LibreOffice',emitter:built.emitter,native:built.native??[],...(remote?{fileId:remote.id,url:remote.url,...(remote.pool?{pool:remote.pool}:{})}:{}),slides,

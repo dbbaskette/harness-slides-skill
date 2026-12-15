@@ -55,7 +55,7 @@ test('critique requires complete per-slide answers and unchanged real artifacts'
   const next=await previewComposition({file:output,output:join(dir,'fresh'),renderer:'local'},fixture.deps);await writeFile(next.deck,'tampered');await assert.rejects(()=>recordCritique({file:join(dir,'fresh'),assessment:file}),/artifact changed/);
 });
 
-test('native bundles reuse unchanged pixels across locations and invalidate corruption without copying judgments',async t=>{
+test('native bundles reuse unchanged pixels across locations and invalidate corruption without caching judgments',async t=>{
   const {dir,output}=await build(t),fixture=fakeRenderer(),first=await previewComposition({file:output,output:join(dir,'one'),renderer:'local'},fixture.deps);
   const before=fixture.calls.filter(c=>c[0]==='soffice'&&c[1]!=='--version').length;
   await writeFile(join(dir,'answers.json'),JSON.stringify(assessment(first)));await recordCritique({file:join(dir,'one'),assessment:join(dir,'answers.json')});
@@ -65,8 +65,9 @@ test('native bundles reuse unchanged pixels across locations and invalidate corr
 assert.equal(fixture.calls.filter(c=>c[0]==='soffice'&&c[1]!=='--version').length,before);
   const selected=await previewComposition({file:output,output:join(dir,'selected'),slide:'flow_slide',renderer:'local'},fixture.deps);assert.equal(selected.reused,true);assert.equal(fixture.calls.filter(c=>c[0]==='soffice'&&c[1]!=='--version').length,before);assert.equal(selected.critic,undefined);
   const deliverable=await renderCompositionDir({file:output,output:join(dir,'deliver.pptx')});assert.equal(deliverable.sha256,first.deckSha256);assert.equal(deliverable.reused,true);
-  await assert.rejects(()=>readFile(join(dir,'two','critique.json')),/ENOENT/);
-  const {readdir}=await import('node:fs/promises'),cache=join(dir,'.harness-slides','render-bundles'),key=(await readdir(cache)).find(n=>/^[a-f0-9]{64}$/.test(n));await rm(join(cache,key,'deck.pptx'));
+  // The critique of the same deck and pictures stays with the project's preview; the cached bundle never holds one.
+  assert.match(second.critique,/^clear; kept/);assert.equal(JSON.parse(await readFile(join(dir,'two','critique.json'),'utf8')).slides[0].note,assessment(first).slides[0].note);
+  const {readdir}=await import('node:fs/promises'),cache=join(dir,'.harness-slides','render-bundles'),key=(await readdir(cache)).find(n=>/^[a-f0-9]{64}$/.test(n));assert.ok(!(await readdir(join(cache,key))).includes('critique.json'));await rm(join(cache,key,'deck.pptx'));
   const third=await previewComposition({file:output,output:join(dir,'three'),renderer:'local'},fixture.deps);assert.equal(third.reused,false);
 });
 
@@ -112,6 +113,15 @@ test('composition studio edits reflow source, reject stale saves, restore, resum
 test('doctor uses Poppler version flags and configured tool paths',async()=>{
   const calls=[],result=await diagnose({format:'pptx',env:{HARNESS_SOFFICE:'/custom/office',HARNESS_PDFINFO:'/custom/info',HARNESS_PDFTOPPM:'/custom/raster'},run:async(path,args)=>{calls.push([path,args]);return {stdout:'fixture version'};}});
   assert.deepEqual(calls.find(([path])=>path==='/custom/info'),['/custom/info',['-v']]);assert.equal(result.routes.localNativeReview.ready,true);assert.equal(result.tools.soffice.path,'/custom/office');
+});
+
+test('doctor loads the packages a build needs and reports a blocked local port',async()=>{
+  const run=async()=>({stdout:'fixture version'}),listen=async()=>({available:true});
+  const broken=await diagnose({format:'pptx',run,listen,load:async name=>{if(name==='pptxgenjs')throw new Error('Cannot find package');}});
+  assert.equal(broken.routes.authoring.ready,false);assert.deepEqual(broken.routes.authoring.missing,['packages']);assert.deepEqual(broken.tools.packages.missing,['pptxgenjs']);assert.match(broken.tools.packages.next,/npm ci/);
+  const ready=await diagnose({format:'pptx',run,listen});assert.equal(ready.routes.authoring.ready,true);assert.equal(ready.routes.studio.ready,true);
+  assert.match(ready.routes.localNativeReview.rendering,/not checked.*outside the sandbox/);
+  const blocked=await diagnose({run,listen:async()=>({available:false,reason:'EPERM'})});assert.equal(blocked.routes.studio.ready,false);assert.equal(blocked.tools.localPort.reason,'EPERM');
 });
 
 test('branded composition revisions link preview findings, resume state and restore without transferring review',async t=>{

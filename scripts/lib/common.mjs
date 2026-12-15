@@ -1,16 +1,23 @@
-import { createHash } from 'node:crypto';
-import { readFile, writeFile, lstat, realpath } from 'node:fs/promises';
-import { resolve, relative, isAbsolute, sep } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { accessSync, constants, readFileSync, rmSync } from 'node:fs';
+import { readFile, writeFile, lstat, realpath, open, rename, link, rm, mkdtemp } from 'node:fs/promises';
+import { resolve, relative, isAbsolute, sep, join, delimiter } from 'node:path';
+import { homedir, hostname, tmpdir } from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
+import { refuse } from './refusals.mjs';
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export const digest = value => hash(JSON.stringify(value));
 // The same content gives the same digest whatever order its object keys were written in, for values that callers
 // write or re-serialise (Python's sort_keys, an agent). Array order still counts.
 const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' && typeof value.toJSON !== 'function' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
 export const canonicalDigest = value => digest(canonical(value));
-export const json = async file => JSON.parse(await readFile(file, 'utf8'));
+// A file that is not JSON is named: the parser only knows a position in some text.
+export function parseJson(text, file) {
+  try { return JSON.parse(text); } catch (error) { throw new SyntaxError(`${file} is not valid JSON: ${error.message}`); }
+}
+export const json = async file => parseJson(await readFile(file, 'utf8'), file);
 export const saveJson = (file, value) => writeFile(file, JSON.stringify(value, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
 export const escape = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function inside(root, file) {
@@ -37,8 +44,98 @@ export function recordedPath(base,target,project){
 // The file a record names, resolved against the record's folder. An absolute path, as earlier records kept, is returned as it is.
 export const recordedLocation=(base,path)=>typeof path==='string'?resolve(base,path):path;
 
+// What a stopped command (Ctrl-C, or SIGTERM from a harness that gave up waiting) still has to undo: child processes to
+// end, temporary folders to remove, locks to release. The handlers exist only while something is registered. They end the
+// children, undo the rest, then let the signal end the process as it would have without them.
+const running = new Set(), atStop = new Set(), signals = ['SIGINT', 'SIGTERM'];
+let stopping = false;
+const listen = () => { for (const signal of signals) if (!process.listeners(signal).includes(stop)) process.prependListener(signal, stop); };
+const unlisten = () => { if (!stopping && !running.size && !atStop.size) for (const signal of signals) process.removeListener(signal, stop); };
+async function stop(signal) {
+  if (stopping) return;
+  stopping = true;
+  // Another listener, such as the studio's own shutdown, ends the process itself.
+  const alone = process.listenerCount(signal) === 1, children = [...running];
+  const ended = child => child.exitCode !== null || child.signalCode !== null;
+  const gone = Promise.all(children.map(child => ended(child) || new Promise(done => child.once('exit', done))));
+  for (const child of children) child.kill('SIGTERM');
+  await Promise.race([gone, new Promise(done => setTimeout(done, 2000))]);
+  for (const child of children) if (!ended(child)) child.kill('SIGKILL');
+  for (const undo of [...atStop].reverse()) try { undo(); } catch { /* The rest is still undone. */ }
+  atStop.clear(); running.clear(); stopping = false; unlisten();
+  if (alone) process.kill(process.pid, signal);
+}
+// Registers a synchronous undo; the function returned takes it off again once the work ended by itself.
+export function onStop(undo) { atStop.add(undo); listen(); return () => { atStop.delete(undo); unlisten(); }; }
+export const removeOnStop = path => onStop(() => rmSync(path, { recursive: true, force: true }));
+// A folder in the system's temporary folder, removed by dropTemporary or when the command is stopped.
+const temporaries = new Map();
+export async function temporaryFolder(prefix) { const dir = await mkdtemp(join(tmpdir(), prefix)); temporaries.set(dir, removeOnStop(dir)); return dir; }
+export async function dropTemporary(dir) { await rm(dir, { recursive: true, force: true }); temporaries.get(dir)?.(); temporaries.delete(dir); }
+
+// Where the tools a render needs are installed when the PATH a harness gives its commands leaves them out.
+const usual = ['/opt/homebrew/bin', '/usr/local/bin'];
+const office = ['/Applications', join(homedir(), 'Applications')].map(dir => join(dir, 'LibreOffice.app/Contents/MacOS'));
+const places = { soffice: [...office, ...usual], pdfinfo: usual, pdftoppm: usual, pdftotext: usual, gcloud: [...usual, join(homedir(), 'google-cloud-sdk/bin')] };
+const runnable = path => { try { accessSync(path, constants.X_OK); return true; } catch { return false; } };
+// The command to start: as given when PATH has it, else the first usual place that holds it, else as given.
+export function toolPath(command, PATH = process.env.PATH ?? '') {
+  if (!Object.hasOwn(places, command) || PATH.split(delimiter).some(dir => dir && runnable(join(dir, command)))) return command;
+  return places[command].map(dir => join(dir, command)).find(runnable) ?? command;
+}
+
 // Child processes. exec is execFile as a promise; every module that spawns a tool shares this one.
-export const exec = promisify(execFile);
+const execute = promisify(execFile);
+export function exec(command, args, options) {
+  if (stopping) throw new Error('This command is being stopped');
+  const result = execute(toolPath(command, options?.env?.PATH), args, options), { child } = result, done = () => { running.delete(child); unlisten(); };
+  running.add(child); listen(); result.then(done, done);
+  return result;
+}
+// Why a tool failed, in its own words: how it ended, then the last lines it wrote. Node's message only repeats the command.
+export function toolFailure(error) {
+  if (error.code === undefined && !error.signal && !error.killed) return String(error.message).split('\n')[0];
+  const ended = error.killed ? 'stopped after its time limit' : error.signal ? `ended by ${error.signal}` : typeof error.code === 'number' ? `exit code ${error.code}` : error.code;
+  const said = `${error.stderr ?? ''}\n${error.stdout ?? ''}`.split('\n').map(line => line.trim()).filter(Boolean).slice(-4).join('; ').slice(-800);
+  return `${ended}: ${said || 'it wrote no reason'}`;
+}
+// A hint for work that a harness's command sandbox often blocks. It follows the real error; it does not replace it.
+export const sandboxHint = what => `If this command runs in a sandbox, ${what} may be blocked there: try the same command outside the sandbox`;
+
+// One lock for every record that several commands write. The file names its owner, so a lock left by a process that was
+// killed is taken over instead of blocking the project for good. The owner touches the file while it works, so a long
+// render is never mistaken for an abandoned one; two minutes without a touch means the owner is gone, even if its process
+// number is in use again. A file that names no owner was made by an older version, which left its locks empty: it is
+// respected until it is clearly old.
+const host = hostname(), abandonedMs = 120_000;
+export const processAlive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+// A stale lock is moved aside under a unique name before it is removed, so a lock another
+// process made in the meantime is put back instead of being broken.
+async function breakStale(path, seen) {
+  const aside = `${path}.${randomUUID()}.stale`;
+  try { await rename(path, aside); } catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const moved = await readFile(aside, 'utf8').catch(() => null);
+  if (moved !== seen) await link(aside, path).catch(() => {/* Another live lock is already back in place. */});
+  await rm(aside, { force: true });
+}
+export async function withLock(path, action, { busy, code = 'project-busy', provider, waitMs = 5000, ownerlessMs = 600_000, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)) } = {}) {
+  const deadline = now() + waitMs, own = JSON.stringify({ pid: process.pid, host, at: Date.now(), id: randomUUID() });
+  let lock;
+  while (!(lock = await open(path, 'wx', 0o600).catch(error => { if (error.code !== 'EEXIST') throw error; return null; }))) {
+    const seen = await readFile(path, 'utf8').catch(() => null), age = await lstat(path).then(x => Date.now() - x.mtimeMs, () => 0);
+    let owner = null; try { const value = JSON.parse(seen); if (Number.isInteger(value?.pid)) owner = value; } catch { /* It names no owner. */ }
+    if (seen !== null && (owner ? (owner.host ?? host) === host && !processAlive(owner.pid) || age > abandonedMs : age > ownerlessMs)) { await breakStale(path, seen); continue; }
+    if (now() > deadline) throw refuse(`${busy}. ${owner ? `Process ${owner.pid} holds ${path}` : `${path} names no owner`}`, { code, provider,
+      next: owner ? 'Retry when the other command ends' : `Retry when the other command ends. If none is running, a stopped process left ${path} behind: remove it and retry (it is taken over by itself ${Math.round(ownerlessMs / 60_000) || 1} minutes after it was made)` });
+    await sleep(100);
+  }
+  const held = () => { try { return readFileSync(path, 'utf8') === own; } catch { return false; } };
+  const released = onStop(() => { if (held()) rmSync(path, { force: true }); });
+  const touch = setInterval(() => { const at = new Date(); lock.utimes(at, at).catch(() => {}); }, 30_000); touch.unref();
+  try { await lock.writeFile(own); return await action(); }
+  finally { clearInterval(touch); await lock.close(); if (held()) await rm(path, { force: true }); released(); }
+}
+
 // A Python helper beside these modules, run without writing bytecode. A failure reads as the helper's own error output,
 // or names the doctor when Python itself is missing.
 export async function python(helper, args, options, run = exec) {

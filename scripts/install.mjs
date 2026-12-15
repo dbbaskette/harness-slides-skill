@@ -1,17 +1,21 @@
 #!/usr/bin/env node
-import { readdir, readFile, mkdir, writeFile, symlink, readlink, lstat, rename, rm, open, realpath } from 'node:fs/promises';
+import { readdir, readFile, mkdir, writeFile, symlink, readlink, lstat, rename, rm, realpath } from 'node:fs/promises';
 import { join, resolve, dirname, basename, sep } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { hash, digest, exec } from './lib/common.mjs';
+import { hash, digest, exec, toolFailure, removeOnStop, withLock } from './lib/common.mjs';
 const packageRoot=fileURLToPath(new URL('../',import.meta.url));
 const roots=['SKILL.md','LICENSE','NOTICE.md','package.json','package-lock.json','bootstrap','guidance','references','scripts','examples'];
 async function files(root) {
   const out=new Map();
   async function visit(name){const path=join(root,name),s=await lstat(path);if(s.isSymbolicLink())throw new Error(`Package symlink: ${name}`);if(s.isDirectory()){for(const item of (await readdir(path)).sort())await visit(`${name}/${item}`);}else if(s.isFile())out.set(name,await readFile(path));else throw new Error('Unsupported package member');}
-  for(const name of roots)await visit(name);out.set('SKILL.md', await readFile(join(root, 'bootstrap/SKILL.md')));return out;
+  for(const name of roots)await visit(name);
+  // The discovery entry is the small bootstrap; the full guidance goes along for a first start without a network.
+  if(!out.has('guidance/SKILL.md'))out.set('guidance/SKILL.md',out.get('SKILL.md'));
+  out.set('SKILL.md', await readFile(join(root, 'bootstrap/SKILL.md')));
+  return new Map([...out].sort(([a],[b])=>a<b?-1:1));
 }
 async function state(path){try{const s=await lstat(path);return s.isSymbolicLink()?{link:await readlink(path)}:{other:true};}catch(e){if(e.code==='ENOENT')return null;throw e;}}
 // Where a skill link leads, in terms of this installation: its pointer, one of its version folders, or somewhere else.
@@ -55,15 +59,26 @@ export async function install({source=packageRoot,shared=process.platform==='dar
   const plan=async()=>{const steps=[];for(const target of targets){const s=await state(target);steps.push({target,link:s?.link,action:!s?'create':s.link===undefined?'skip':{current:'keep',version:'repoint',elsewhere:'skip'}[await leads(target,s.link,shared)]});}return steps;};
   const foreign=steps=>steps.filter(step=>step.action==='skip').map(({target,link})=>({target,reason:`${link===undefined?'a file or folder that this installer did not make':`a link to ${link}`}; left alone. Move it aside and install again to use Harness Slides there`}));
   if(dryRun){const steps=await plan();return {status:'dry run',shared,runtime:current,versionId:id,targets,skipped:foreign(steps),contentDigest,runtimeVersion:version};}
-  await safeParent(shared);const lock=await open(join(shared,'.install-lock'),'wx',0o600),created=[],moved=[];
-  try{
+  await safeParent(shared);const created=[],moved=[];
+  return withLock(join(shared,'.install-lock'),async()=>{try{
     await safeParent(join(shared,'versions'));
     const existing=await state(versioned);
     if(existing){for(const [name,sha] of Object.entries(checks))if(hash(await readFile(join(versioned,name)))!==sha)throw new Error('Retained runtime was modified; preserve it and repair the installation');}
     else {
-      const stage=join(shared,'versions',`.stage-${randomUUID()}`);await mkdir(stage);
+      const stage=join(shared,'versions',`.stage-${randomUUID()}`),kept=removeOnStop(stage);await mkdir(stage);
       try{for(const [name,bytes] of payload){await mkdir(dirname(join(stage,name)),{recursive:true});await writeFile(join(stage,name),bytes,{flag:'wx',mode:0o644});}await writeFile(join(stage,'.harness-install.json'),JSON.stringify({version,contentDigest,checks}),{flag:'wx'});await rename(stage,versioned);}
-      finally{await rm(stage,{recursive:true,force:true});}
+      finally{await rm(stage,{recursive:true,force:true});kept();}
+    }
+    // PPTX building and font measurement need the engine's packages. They live beside the verified files, not among them,
+    // and are installed before anything points at this version: when that fails, what was installed before stays in use.
+    const manual=`cd "${current}" && npm ci --omit=dev --ignore-scripts`;let installed='skipped';
+    if(dependencies){
+      if(await state(join(versioned,'node_modules','.package-lock.json')))installed='present';
+      else try{await run('npm',['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],{cwd:versioned,timeout:300000,maxBuffer:16*1024*1024});installed='installed';}
+      catch(error){
+        if(!existing)await rm(versioned,{recursive:true,force:true});
+        throw new Error(`Harness Slides ${version} was not installed: its packages could not be installed (${error.code==='ENOENT'?'npm was not found':toolFailure(error)}). ${previous?`The version installed before is unchanged (${basename(previous.link)}).`:'Nothing was installed.'} Fix this and install again, or use --skip-dependencies to install without PPTX authoring.`);
+      }
     }
     // Prepare discovery links before replacing the single active pointer.
     const steps=await plan();
@@ -75,22 +90,14 @@ export async function install({source=packageRoot,shared=process.platform==='dar
     const temp=join(shared,`.pointer-${randomUUID()}`);await symlink(`versions/${id}`,temp);try{await rename(temp,current);}finally{await rm(temp,{force:true});}
     // Only now, with the pointer on the new version, do the others go. One that cannot be removed is reported, not fatal.
     const {removed,kept}=await removeOthers(shared,id).catch(error=>({removed:[],kept:[{path:join(shared,'versions'),reason:String(error.message).split('\n')[0]}]}));
-    // PPTX building and font measurement need the engine's packages. They live beside the verified files, not among them.
-    const manual=`cd "${current}" && npm ci --omit=dev --ignore-scripts`;let installed='skipped';
-    if(dependencies){
-      if(await state(join(versioned,'node_modules','.package-lock.json')))installed='present';
-      else try{await run('npm',['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund'],{cwd:current,timeout:300000,maxBuffer:16*1024*1024});installed='installed';}
-      catch(error){installed=`failed: ${error.code==='ENOENT'?'npm was not found':String(error.message).split('\n')[0]}`;}
-    }
     const skipped=foreign(steps);
     // runtime is the stable address: it is the path to record and run helpers from, and it survives the next update.
-    return {status:'installed',shared,runtime:current,versionId:id,targets,contentDigest,runtimeVersion:version,dependencies:installed,removedVersions:removed,...(moved.length?{repointed:moved.map(m=>m.target)}:{}),...(kept.length?{keptVersions:kept}:{}),...(skipped.length?{skipped}:{}),...(installed==='installed'||installed==='present'?{}:{next:`For PPTX authoring: ${manual}`})};
+    return {status:'installed',shared,runtime:current,versionId:id,targets,contentDigest,runtimeVersion:version,dependencies:installed,removedVersions:removed,...(moved.length?{repointed:moved.map(m=>m.target)}:{}),...(kept.length?{keptVersions:kept}:{}),...(skipped.length?{skipped}:{}),...(installed==='skipped'?{next:`For PPTX authoring: ${manual}`}:{})};
   }catch(error){
     for(const target of created)if((await state(target))?.link===current)await rm(target);
     for(const {target,link} of moved)if((await state(target))?.link===current)await repoint(target,link).catch(()=>{});
     throw error;
-  }
-  finally{await lock.close();await rm(join(shared,'.install-lock'));}
+  }},{busy:'Another Harness Slides install is running'});
 }
 async function main(){const {values:v}=parseArgs({options:{home:{type:'string'},shared:{type:'string'},'dry-run':{type:'boolean'},'skip-dependencies':{type:'boolean'},help:{type:'boolean'}}});if(v.help){console.log('Usage: node scripts/install.mjs [--home DIR] [--shared DIR] [--dry-run] [--skip-dependencies]');return;}console.log(JSON.stringify(await install({home:v.home,shared:v.shared,dryRun:v['dry-run'],dependencies:!v['skip-dependencies']}),null,2));}
 // Compared with links resolved, so the installer also runs when it is reached through the installed pointer or a skill link.

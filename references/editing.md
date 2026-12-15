@@ -3,56 +3,54 @@
 Inspect the source once, retain a working copy and record the selected scope.
 Ask about editing freedom only if it is not already supplied. Never reconstruct
 the whole deck for a small text/style change. Read [design](design.md) for redesign
-work; a brand-only pass does not need a narrative redesign.
+work. This patcher changes text, alt text and titles, so it cannot apply a brand.
 
 ```sh
 node scripts/harness-slides.mjs pptx inspect --file original.pptx --slide 3
+node scripts/harness-slides.mjs pptx inspect --file original.pptx --slide 3 --object ID --json
 ```
 
 Inspection reports stable slide IDs, object IDs, text, geometry and content
-hashes. Request `--json` only for full inventories or automation. Build a patch
-with `sourceSha256` and operations containing `slide`, `object`, `expectedHash`
-and `text`, `runs:[{index,text}]`, `alt` or `title`. Whole-text replacement requires
-one native text run; use explicit run edits for rich text so styles/links remain.
+hashes. Build a patch with `sourceSha256` and operations containing `slide`,
+`object`, `expectedHash` and `text`, `runs:[{index,text}]`, `alt` or `title`.
+`text` needs an object with one native run. For rich text edit `runs`, so styles and
+links remain. If the listing shows no `runs`, add `--json`. `index` starts at 0.
+Always give `--json` a slide or object, since a whole deck is very long.
 
 ```sh
 node scripts/harness-slides.mjs pptx patch --file original.pptx --plan patch.json --output revised.pptx
 node scripts/harness-slides.mjs pptx compare --file original.pptx --after revised.pptx --allow changes.json
 ```
 
-The patcher keeps unselected package parts byte-identical and checks slide/object
-order, content, style/geometry and relationships before publishing output.
-`changes.json` is an explicit list of `{slide,object,fields:[text|alt|title|structure]}`
-for authorized differences. It does not excuse unrelated package changes. Failed
-preservation prevents delivery. Render any successful patch to check wrapping.
-Never add the "HS" Harness Slides mark to a deck the user brought; only decks this
-skill builds carry it.
+The patcher keeps unselected package parts byte-identical. `changes.json` lists
+the authorized differences as `{slide,object,fields:[text|alt|title|structure]}`
+and excuses nothing else. Failed preservation prevents delivery. Render any
+successful patch to check wrapping. Never add the "HS" Harness Slides mark to a
+deck the user brought.
 
 Use the available native authoring tool for style/geometry changes beyond the
-patcher's scope; retain an explicit change set and inspect before/after. Exact
-part preservation is conservative and may flag harmless editor reserialization;
-review that evidence rather than automatically expanding the allow-list.
+patcher's scope; retain an explicit change set and inspect before/after. The
+comparison may flag harmless editor reserialization; review that evidence rather
+than automatically expanding the allow-list.
 
 ## Polish: settle the near-misses, then say what changed
 
-A polish pass is not finished at the title block. On every content slide look for
-peers that are almost aligned, almost the same size or unevenly spaced: cards in a
-row with different tops or heights, text in peer cards anchored differently, a
-content block that stops short of the margin its title uses. Where the runtime has
-it (`harness-slides.mjs --help` lists `pptx align`), run the audit first:
+On every content slide look for peers that are almost aligned, almost the same
+size or unevenly spaced: cards in a row with different tops or heights, text in
+peer cards anchored differently, a content block that stops short of the margin
+its title uses. Where `--help` lists `pptx align`, run the audit first:
 
 ```sh
 node scripts/harness-slides.mjs pptx align --file original.pptx
 node scripts/harness-slides.mjs pptx align --file original.pptx --output settled.pptx
 ```
 
-Without `--output` it only reports. With it, rows share a top edge, columns a left
-edge, same-size panels one size and near-equal gaps become equal; a shape that
-moves carries the shapes drawn inside it, and only offset and size tags are
-rewritten. Icon parts, different artwork and centred or bottom-anchored loose text
-are left alone. `review` entries are what geometry cannot decide (mixed text
-anchors, unequal card widths, a block short of the margin): judge and fix those by
-hand. The audit is a floor, not the review: render and look at every changed slide.
+Without `--output` it only reports. With it, only positions and sizes change:
+rows share a top edge, columns a left edge, same-size panels one size and
+near-equal gaps become equal. Tables, charts and attached connectors follow the
+shapes they belong to. `review` entries are what geometry cannot decide (mixed text
+anchors, unequal card widths, a move that would cover another shape): judge and fix
+those by hand. Then render and look at every changed slide.
 
 Every edit to an existing deck ends with a slide-by-slide summary the person can
 check against the deck, shown in the reply and saved beside the work:
@@ -61,7 +59,8 @@ check against the deck, shown in the reply and saved beside the work:
 node scripts/harness-slides.mjs pptx changes --file original.pptx --after revised.pptx --output changes.md
 ```
 
-Add what you saw and left alone, and why (a text edit, a colour decision, the same
+It covers objects, tables, chart data, links, pictures, speaker notes, hidden slides
+and layouts, not document properties. Add what you saw and left alone, and why (a text edit, a colour decision, the same
 in the source). On older runtimes write the same summary by hand.
 
 For template inspection or composition, load [template reuse](templates.md).

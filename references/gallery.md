@@ -1,7 +1,7 @@
 # Gallery
 
 Open one neutral example for the relationship you need. Adapt it to the
-approved content and brand. Rendered samples live in `docs/gallery/`.
+approved content and brand.
 
 | Relation | What the slide shows |
 | --- | --- |

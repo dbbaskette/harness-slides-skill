@@ -6,6 +6,30 @@ import {hash,exec} from './common.mjs';
 const normal=s=>String(s??'').replace(/[\s_-]/g,'').toLowerCase();
 export const textInsets=3.6,paragraphMultiple=1.25;
 
+// Where a line may break. Chinese and Japanese text breaks between characters, with closing punctuation kept on
+// the character before it; Thai, Lao, Khmer and Burmese break between words that no space marks; other text at spaces.
+const dense='\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Bopomofo}\\u3000-\\u303F\\uFF00-\\uFFEF\\u30FC',unspaced=/[\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+const closing='\\u3001\\u3002\\u3009\\u300B\\u300D\\u300F\\u3011\\u3015\\uFF01\\uFF09\\uFF0C\\uFF0E\\uFF1A\\uFF1B\\uFF1F\\u30FC';
+const token=new RegExp(`[${dense}][${closing}]*[ \\t]*|[^ \\t${dense}]+[ \\t]*|[ \\t]+`,'gu');
+let byWord;
+// The pieces of one paragraph a renderer keeps whole, each with the spaces after it, as [start,end).
+function pieces(paragraph) {
+  return [...paragraph.matchAll(token)].flatMap(({0:t,index})=>unspaced.test(t)
+    ?[...(byWord??=new Intl.Segmenter(undefined,{granularity:'word'})).segment(t)].map(s=>[index+s.index,index+s.index+s.segment.length]):[[index,index+t.length]]);
+}
+// The words that must not be broken, as [start,end): a piece ends at a space or, in spaced text, at a hyphen. Korean is
+// measured as wrapping at its spaces, as an editor does by default, but reads correctly when it breaks inside a word.
+export function unbreakable(text) {
+  return [...text.matchAll(/\p{Script=Hangul}|[^\s\p{Script=Hangul}-]+/gu)].flatMap(m=>pieces(m[0]).map(([a,b])=>[m.index+a,m.index+b]));
+}
+// Text whose first letter belongs to a script written right to left.
+export const rightToLeft=text=>/[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u.test(String(text??'').match(/\p{L}/u)?.[0]??'');
+// Where an element's lines start: as the author aligned it, or at the side its script starts from. pptx-native.py does the same for each paragraph.
+export const alignOf=e=>e.align??(rightToLeft(e.text)?'right':'left');
+// A line typed with a leading "• " is written as a native bullet. Its words hang this far in from the bullet, in points.
+// pptx-native.py uses the same rule and the same distance.
+export const bullet=/^• (?=\S)/,bulletHang=size=>Math.round(size*.9);
+
 async function candidates(family,bold) {
   const names=[family.replace(/ /g,'')+(bold?' Bold':''),family+(bold?' Bold':''),family+(bold?'-Bold':'-Regular')];
   const dirs=['/System/Library/Fonts/Supplemental','/Library/Fonts',join(homedir(),'Library/Fonts'),join(homedir(),'.local/share/fonts'),'/usr/share/fonts/truetype/msttcorefonts'];
@@ -27,16 +51,18 @@ export async function resolveFont(family,{bold=false,file,expectedHash}={}) {
 }
 // code lists [start,end) ranges of value set in codeFont (inline code). Without codeFont those characters are
 // estimated as monospace, at 0.6 em each.
-export function measureText(value,{font,fontSize,width,height,padding=textInsets,lineMultiple=paragraphMultiple,code,codeFont}={}) {
+export function measureText(value,{font,fontSize,width,height,padding=textInsets,lineMultiple=paragraphMultiple,code,codeFont,bullets=false}={}) {
   if(!font||![fontSize,width,height,padding,lineMultiple].every(Number.isFinite)||fontSize<=0||width<=0||height<=0||padding<0||lineMultiple<=0)throw new Error('Provide a font and finite text geometry');
-  if(code?.length)return measureRuns(value,{font,fontSize,width,height,padding,lineMultiple,code,codeFont});
+  if(code?.length)return measureRuns(value,{font,fontSize,width,height,padding,lineMultiple,code,codeFont,bullets});
   const availableWidth=width-padding*2,availableHeight=height-padding*2,scale=fontSize/font.unitsPerEm;
   const missing=[...new Set([...value].filter(c=>!/[\r\n\t]/.test(c)&&!font.hasGlyphForCodePoint(c.codePointAt(0))))];
   const advance=text=>font.layout(text).positions.reduce((sum,p)=>sum+p.xAdvance,0)*scale;
-  const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'}),lines=[];
-  for(const paragraph of value.replace(/\r\n?/g,'\n').replace(/\t/g,'    ').split('\n')) {
+  const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'}),lines=[];let widest=0;
+  for(let paragraph of value.replace(/\r\n?/g,'\n').replace(/\t/g,'    ').split('\n')) {
+    const hang=bullets&&bullet.test(paragraph)?bulletHang(fontSize):0,availableWidth=width-padding*2-hang,first=lines.length;if(hang)paragraph=paragraph.slice(2);
     let line='';
-    for(const token of paragraph.match(/[^ \t]+[ \t]*|[ \t]+/gu)??[]) {
+    for(const [from,to] of pieces(paragraph)) {
+      const token=paragraph.slice(from,to);
       if(advance(line+token.trimEnd())<=availableWidth){line+=token;continue;}
       if(line.trim()){lines.push(line.trimEnd());line='';}
       const word=token.trimStart();
@@ -46,17 +72,17 @@ export function measureText(value,{font,fontSize,width,height,padding=textInsets
         line+=segment;
       }
     }
-    lines.push(line.trimEnd());
+    lines.push(line.trimEnd());widest=Math.max(widest,...lines.slice(first).map(l=>advance(l)+hang));
   }
   const lineHeight=Math.max(fontSize,(font.ascent-font.descent+(font.lineGap??0))*scale)*lineMultiple;
-  const requiredHeight=lines.length*lineHeight+padding*2,maxWidth=Math.max(0,...lines.map(advance));
+  const requiredHeight=lines.length*lineHeight+padding*2,maxWidth=widest;
   return {lines:lines.length,lineHeight,requiredHeight,maxWidth,availableWidth,availableHeight,
     overflowHeight:Math.max(0,requiredHeight-height),overflowWidth:Math.max(0,maxWidth-availableWidth),missingGlyphs:missing,
     tabStopsEstimated:value.includes('\t'),model:'shaped glyph advances; word/grapheme wrapping; conservative font line metrics',lineMultiple,padding};
 }
 
 // Text with inline code: the same wrapping, with each stretch of characters laid out in its own font.
-function measureRuns(value,{font,fontSize,width,height,padding,lineMultiple,code,codeFont}) {
+function measureRuns(value,{font,fontSize,width,height,padding,lineMultiple,code,codeFont,bullets}) {
   const availableWidth=width-padding*2,availableHeight=height-padding*2,scale=f=>fontSize/f.unitsPerEm;
   // Tabs and line endings are normalized per character, so each keeps its place in or out of a code range.
   let text='';const mono=[];
@@ -71,12 +97,13 @@ function measureRuns(value,{font,fontSize,width,height,padding,lineMultiple,code
   const advance=(a,b)=>{let sum=0,start=a;for(let i=a+1;i<=b;i++)if(i===b||mono[i]!==mono[start]){sum+=piece(start,i);start=i;}return sum;};
   const trimEnd=(a,b)=>{while(b>a&&/[ \t]/.test(text[b-1]))b--;return b;},trimStart=(a,b)=>{while(a<b&&/[ \t]/.test(text[a]))a++;return a;};
   const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'}),lines=[];
-  let base=0;
-  for(const paragraph of text.split('\n')) {
+  let base=0,maxWidth=0;
+  for(let paragraph of text.split('\n')) {
+    const hang=bullets&&bullet.test(paragraph)&&!mono[base]?bulletHang(fontSize):0,availableWidth=width-padding*2-hang,first=lines.length;if(hang){paragraph=paragraph.slice(2);base+=2;}
     // A line is the range [ls,le) of the text; the rules are measureText's, applied to ranges.
     let ls=base,le=base;
-    for(const m of paragraph.matchAll(/[^ \t]+[ \t]*|[ \t]+/gu)) {
-      const ts=base+m.index,te=ts+m[0].length;
+    for(const [from,to] of pieces(paragraph)) {
+      const ts=base+from,te=base+to;
       if(advance(ls,trimEnd(ls,te))<=availableWidth){le=te;continue;}
       if(text.slice(ls,le).trim())lines.push([ls,trimEnd(ls,le)]);
       const ws=trimStart(ts,te);ls=ws;le=ws;
@@ -87,12 +114,12 @@ function measureRuns(value,{font,fontSize,width,height,padding,lineMultiple,code
         at+=segment.length;le=at;
       }
     }
-    lines.push([ls,trimEnd(ls,le)]);base+=paragraph.length+1;
+    lines.push([ls,trimEnd(ls,le)]);base+=paragraph.length+1;maxWidth=Math.max(maxWidth,...lines.slice(first).map(([a,b])=>advance(a,b)+hang));
   }
   // A line holding code is as tall as the taller of the two fonts.
   const lineOf=f=>Math.max(fontSize,(f.ascent-f.descent+(f.lineGap??0))*scale(f))*lineMultiple;
   const plain=lineOf(font),coded=codeFont?Math.max(plain,lineOf(codeFont)):plain,heights=lines.map(([a,b])=>mono.slice(a,b).some(Boolean)?coded:plain);
-  const requiredHeight=heights.reduce((sum,h)=>sum+h,0)+padding*2,maxWidth=Math.max(0,...lines.map(([a,b])=>advance(a,b)));
+  const requiredHeight=heights.reduce((sum,h)=>sum+h,0)+padding*2;
   return {lines:lines.length,lineHeight:Math.max(...heights),requiredHeight,maxWidth,availableWidth,availableHeight,
     overflowHeight:Math.max(0,requiredHeight-height),overflowWidth:Math.max(0,maxWidth-availableWidth),missingGlyphs:missing,
     tabStopsEstimated:value.includes('\t'),model:`shaped glyph advances in the text and code fonts${codeFont?'':' (code estimated at 0.6 em)'}; word/grapheme wrapping; conservative font line metrics`,lineMultiple,padding};

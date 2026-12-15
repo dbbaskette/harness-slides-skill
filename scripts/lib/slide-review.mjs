@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, lstat, mkdir, mkdtemp, open, rename, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, lstat, mkdir, rename, rm, readdir } from 'node:fs/promises';
 import { join, resolve, dirname, basename } from 'node:path';
-import { tmpdir, homedir } from 'node:os';
+import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { getApprovedDesign, requireSceneDesign } from './design-session.mjs';
 import {auditNativeReview,assessNativeCritique,auditCompositionReview,categorizeReview} from './native-quality.mjs';
-import {refuse,refuseAll} from './refusals.mjs';
+import {notABuild,refuse,refuseAll} from './refusals.mjs';
 import {verifyBuiltAssets} from './assets.mjs';
-import {hash,escape,digest,canonicalDigest,recordedPath,recordedLocation,exec,probe,mapLimit} from './common.mjs';
+import {hash,escape,digest,canonicalDigest,recordedPath,recordedLocation,exec,probe,mapLimit,toolFailure,sandboxHint,temporaryFolder,dropTemporary,withLock} from './common.mjs';
 import { pptxTool } from './presentation-tools.mjs';
 import { importDeck, updateDeck, exportPdf, previewPrefix } from '../google-drive-deck.mjs';
 import { poolPreview, assertReceiptCurrent, poolRemoteCurrent } from './preview-pool.mjs';
@@ -26,7 +26,7 @@ const buildFiles=['scene.json','structure.json','compose-report.json','brand-con
 async function readBuild(dir){
   dir=resolve(dir);const files={},values={};
   for(const name of buildFiles){
-    let data;try{data=await bytes(join(dir,name));}catch(error){if(error.code==='ENOENT')throw refuse(`${dir} is not a compiled composition: ${name} is missing. Compile it with compose compile --output`,{code:'input-missing'});throw error;}
+    let data;try{data=await bytes(join(dir,name));}catch(error){if(error.code==='ENOENT')throw notABuild(dir,name);throw error;}
     files[name]=hash(data);values[name]=JSON.parse(data);
   }
   return {dir,files,binding:digest(files),scene:values['scene.json'],structure:values['structure.json'],report:values['compose-report.json']};
@@ -44,20 +44,18 @@ async function locked(output, action) {
   await mkdir(output, { recursive: true, mode: 0o700 });
   const stat = await lstat(output);
   if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('Review output must be a real directory');
-  const existing = await readdir(output);
+  const contents = async () => (await readdir(output)).filter(name => name !== '.review-lock'), existing = await contents();
   const marker = join(output, '.harness-review');
   if (existing.length && !existing.includes('review.json')) {
     let owned = false;
     try { owned = (await bytes(marker)).toString() === 'harness-slides-review-v1\n'; } catch {}
     if (!owned) throw new Error('Choose an empty directory or an existing Harness Slides review directory');
   }
-  const lock = await open(join(output, '.review-lock'), 'wx', 0o600);
-  try {
+  return withLock(join(output, '.review-lock'), async () => {
     // Persist ownership before writing images so a failed first render is retryable.
-    if (!existing.length) await writeFile(marker, 'harness-slides-review-v1\n', { flag: 'wx', mode: 0o600 });
-    return await action(output, await readRecord(output));
-  }
-  finally { await lock.close(); await rm(join(output, '.review-lock')); }
+    if (!(await contents()).length) await writeFile(marker, 'harness-slides-review-v1\n', { flag: 'wx', mode: 0o600 });
+    return action(output, await readRecord(output));
+  }, { busy: 'Another review command is working in this review folder' });
 }
 async function atomic(file, content) {
   try { await regularFile(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -101,18 +99,21 @@ async function save(output, record) {
     visualReviewComplete: record.visualReviewComplete, creativeReviewRequired:record.creativeReviewRequired??false, creativeReviewComplete:record.creativeReviewComplete, readyForUserReview:record.readyForUserReview, ...(record.creativeQuality?{designReview:categorizeReview(record.creativeQuality,record.creativeAssessment),qualityRevision:record.creativeQuality.revision,assessmentBinding:{schema:1,sceneDigest:record.creativeQuality.sceneDigest,qualityRevision:record.creativeQuality.revision,artifactDigest:record.creativeQuality.artifactDigest},qualityReport:join(output,'review.json')}:{} ) };
 }
 
+const drawFailed = detail => refuse(`Local render failed: LibreOffice ${detail}. ${sandboxHint('LibreOffice')}.`, { code: 'render-failed', provider: 'libreoffice' });
 export async function renderPptx({ file, output, selected, run = exec, soffice = process.env.HARNESS_SOFFICE || 'soffice', pdftoppm = process.env.HARNESS_PDFTOPPM || 'pdftoppm', pdfinfo = process.env.HARNESS_PDFINFO || 'pdfinfo' }) {
-  const profile = await mkdtemp(join(tmpdir(), 'harness-render-profile-'));
+  const profile = await temporaryFolder('harness-render-profile-');
   try {
     const filter = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}';
-    await run(soffice, [`-env:UserInstallation=${pathToFileURL(profile).href}`, '--headless', '--convert-to', filter, '--outdir', output, file], { timeout: 120000, maxBuffer: 1024 * 1024 });
+    const drawn = await run(soffice, [`-env:UserInstallation=${pathToFileURL(profile).href}`, '--headless', '--convert-to', filter, '--outdir', output, file], { timeout: 120000, maxBuffer: 1024 * 1024 }).catch(error => { throw drawFailed(toolFailure(error)); });
     const pdf = join(output, 'snapshot.pdf');
-    const { stdout } = await run(pdfinfo, [pdf], { timeout: 10000 });
+    const { stdout } = await run(pdfinfo, [pdf], { timeout: 10000 }).catch(async error => {
+      throw await lstat(pdf).then(() => error, () => drawFailed(`wrote no PDF. ${toolFailure({ code: 0, ...drawn })}`));
+    });
     const count = Number(/^Pages:\s+(\d+)/m.exec(stdout)?.[1]);
     if (!Number.isSafeInteger(count) || count < 1) throw new Error('Renderer did not report a page count');
     await rasterize(run, pdftoppm, pdf, output, selected);
     return { count, image: number => join(output, `page-${number}.png`) };
-  } finally { await rm(profile, { recursive: true, force: true }); }
+  } finally { await dropTemporary(profile); }
 }
 
 // Google Slides draws the deck by the route compose preview --renderer google takes: the exact bytes the review hashes go
@@ -156,9 +157,9 @@ export async function renderSignature(options) {
   for (const [name, args, provider] of google ? poppler : options.popplerFirst?[...poppler,office]:[office,...poppler]) {
     // A missing renderer is named before anything is rendered or uploaded, so the caller can install it and retry.
     const result = await probe(run, name, args, { timeout: 10000 }).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT') throw refuse(`${name} did not start: ${toolFailure(error)}. ${sandboxHint(name)}`, { code: 'renderer-unavailable', provider });
       throw google ? refuse(`${name} is not installed. A Google render still needs Poppler (pdftoppm, pdfinfo) to turn its PDF into pictures`, { code: 'renderer-unavailable', provider, next: 'Install Poppler (brew install poppler), then prepare the review again' })
-        : refuse(`${name} is not installed. Review renders PPTX with LibreOffice (soffice) and Poppler (pdftoppm, pdfinfo)`, { code: 'renderer-unavailable', provider, next: provider === 'libreoffice' ? 'Install LibreOffice, or render through Google Drive with --renderer google' : 'Install Poppler (brew install poppler), then prepare the review again' });
+        : refuse(`${name} is not installed. Review renders PPTX with LibreOffice (soffice) and Poppler (pdftoppm, pdfinfo)`, { code: 'renderer-unavailable', provider, next: provider === 'libreoffice' ? 'Install LibreOffice, set HARNESS_SOFFICE to its path, or render through Google Drive with --renderer google' : 'Install Poppler (brew install poppler), then prepare the review again' });
     });
     versions.push([name, result.stdout, result.stderr]);
   }
@@ -234,13 +235,13 @@ export async function prepareReview({ file, previews, compiled, output, designPr
         let current = null; try { current = hash(await bytes(file)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
         build.native = previous?.compiled?.binding === build.binding && recordedLocation(dir, previous.source?.file) === file && current === previous.source.sha256 ? previous.compiled.native : null;
         if (!build.native) {
-          const scratch = await mkdtemp(join(tmpdir(), 'harness-compose-review-'));
+          const scratch = await temporaryFolder('harness-compose-review-');
           try {
             let built;
             if(!render&&!renderComposition){
               // Composition preview and review consume exactly one editable
               // artifact and its verified native pixels, across output folders.
-              bundleTemp=await mkdtemp(join(tmpdir(),'harness-bundle-review-'));
+              bundleTemp=await temporaryFolder('harness-bundle-review-');
               bundlePreview=await (await import('./compose-preview.mjs')).previewComposition({file:build.dir,output:join(bundleTemp,'render'),renderer,'file-id':fileId,'new-preview-file':options.newPreviewFile,'pool-size':options.poolSize,refresh,'design-project':designProject,fonts:options.fonts,soffice:options.soffice,pdftoppm:options.pdftoppm,pdfinfo:options.pdfinfo,register:false},{run:options.run,drive:options.drive,google:options.google});
               built={...bundlePreview,sha256:bundlePreview.deckSha256};
               await writeFile(join(scratch,'deck.pptx'),await bytes(bundlePreview.deck));
@@ -250,13 +251,13 @@ export async function prepareReview({ file, previews, compiled, output, designPr
             }
             build.native = built.native ?? [];
             await atomic(file, await bytes(join(scratch, 'deck.pptx')));
-          } finally { await rm(scratch, { recursive: true, force: true }); }
+          } finally { await dropTemporary(scratch); }
         }
       }
       if (file) {
         file = resolve(file);
         const data = await bytes(file);
-        temp = await mkdtemp(join(tmpdir(), 'harness-review-'));
+        temp = await temporaryFolder('harness-review-');
         const snapshot = join(temp, 'snapshot.pptx');
         await writeFile(snapshot, data, { mode: 0o600 });
         const deck = await inventory(snapshot);
@@ -352,9 +353,9 @@ export async function prepareReview({ file, previews, compiled, output, designPr
       }
       if (record.draftContext && previous?.revision===revision && !refresh && record.slides.every((s,i)=>s.draftBasis===previous.slides[i]?.draftBasis)) record.deckConsistency=previous.deckConsistency;
       const result=await save(dir,record);
-      if(compiled)await (await import('./composition-project.mjs')).recordCompositionArtifact(resolve(compiled,build.report.project??'.'),compiled,'review',{path:dir});
-      return result;
-    } finally { if (temp) await rm(temp, { recursive: true, force: true }); if(bundleTemp)await rm(bundleTemp,{recursive:true,force:true}); }
+      const registration=compiled&&await (await import('./composition-project.mjs')).noteCompositionArtifact(resolve(compiled,build.report.project??'.'),compiled,'review',{path:dir});
+      return registration?{...result,registration}:result;
+    } finally { if (temp) await dropTemporary(temp); if(bundleTemp)await dropTemporary(bundleTemp); }
   });
 }
 

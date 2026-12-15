@@ -10,6 +10,7 @@ connectors attached to their shapes, and recorded groups become native groups.
 The template's own sample slides are removed; its masters, layouts, theme and
 media are copied byte for byte.
 """
+import functools
 import hashlib
 import importlib.util
 import io
@@ -20,6 +21,8 @@ import sys
 import zipfile
 import os
 import html
+import unicodedata
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr as _quoteattr
 
 EMU = 12700
@@ -151,17 +154,50 @@ def lines_of(e):
     return [line or [('', False)] for line in lines]
 
 
+def right_to_left(words):
+    """Whether the first letter belongs to a script written right to left, as rightToLeft in text-metrics.mjs."""
+    return next((unicodedata.bidirectional(c) in ('R', 'AL') for c in words if unicodedata.category(c).startswith('L')), False)
+
+
+def direction(words, align=None):
+    """A paragraph's alignment and reading direction. Without an alignment it starts where its script starts."""
+    rtl = right_to_left(words)
+    side = {'left': 'l', 'center': 'ctr', 'right': 'r'}[align or ('right' if rtl else 'left')]
+    return f' algn="{side}"' + (' rtl="1"' if rtl else '')
+
+
+def inherited(words, align):
+    """Paragraph properties for text that takes a placeholder's style: only right-to-left text says anything, and it keeps a centred style centred."""
+    if not right_to_left(words):
+        return ''
+    return '<a:pPr rtl="1"/>' if align == 'ctr' else '<a:pPr algn="r" rtl="1"/>'
+
+
+def bullet(words, size):
+    """A line typed with a leading bullet, as (its words, its indent, its bullet). text-metrics.mjs measures the same hanging indent."""
+    if not re.match(r'\u2022 \S', words):
+        return words, ' marL="0" indent="0"', '<a:buNone/>'
+    hang = emu(int(size * 0.9 + 0.5))
+    return words[2:], f' marL="{hang}" indent="-{hang}"', '<a:buFont typeface="Arial"/><a:buChar char="\u2022"/>'
+
+
 def paragraphs(e, font, code_font=None):
-    align = {'left': 'l', 'center': 'ctr', 'right': 'r'}[e.get('align', 'left')]
     strike = ' strike="sngStrike"' if e.get('strike') else ''
 
     def run(code):
         return (f'<a:rPr lang="en-US" sz="{int(round(e["fontSize"] * 100))}" b="{1 if e.get("bold") else 0}"{strike} dirty="0">'
                 f'{fill(e["color"])}{face(code_font or font, True) if code else face(font)}</a:rPr>')
-    props = (f'<a:pPr marL="0" indent="0" algn="{align}"><a:lnSpc><a:spcPct val="125000"/></a:lnSpc>'
-             '<a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft><a:buNone/></a:pPr>')
-    return ''.join(f'<a:p>{props}' + ''.join(f'<a:r>{run(code)}<a:t>{text(words)}</a:t></a:r>' for words, code in line) + '</a:p>'
-                   for line in lines_of(e))
+
+    def paragraph(line):
+        indent, mark_ = ' marL="0" indent="0"', '<a:buNone/>'
+        if not line[0][1]:
+            first, indent, mark_ = bullet(line[0][0] + ''.join(words for words, _ in line[1:]), e['fontSize'])
+            if 'buChar' in mark_:
+                line = [(words, code) for words, code in [(line[0][0][2:], False)] + line[1:] if words]
+        props = (f'<a:pPr{indent}{direction("".join(words for words, _ in line), e.get("align"))}><a:lnSpc><a:spcPct val="125000"/></a:lnSpc>'
+                 f'<a:spcBef><a:spcPts val="0"/></a:spcBef><a:spcAft><a:spcPts val="0"/></a:spcAft>{mark_}</a:pPr>')
+        return f'<a:p>{props}' + ''.join(f'<a:r>{run(code)}<a:t>{text(words)}</a:t></a:r>' for words, code in line) + '</a:p>'
+    return ''.join(paragraph(line) for line in lines_of(e))
 
 
 def body(e, font, inset, anchor, code_font=None):
@@ -253,6 +289,8 @@ def chart_xml(e, font):
         raise ValueError(f'{e["id"]}: unsupported chart type {kind}')
     colors = [c.lstrip('#').upper() for c in e.get('colors') or ['000000']]
     size, ink, last = int(round(e.get('labelSize', 14) * 100)), e.get('ink', '#000000'), len(categories) + 1
+    # Number format codes derived from the data by chart-preview.mjs, so the studio and the deck show the same numbers.
+    formats = {'value': 'General', 'axis': 'General', 'percent': '0%', **e.get('formats', {})}
     face = f'<a:latin typeface={quoteattr(font)}/><a:cs typeface={quoteattr(font)}/>'
 
     def look(sz, bold=False):
@@ -267,7 +305,8 @@ def chart_xml(e, font):
 
     def labels(position, value=True, category=False, percent=False):
         leaders = '<c:showLeaderLines val="1"/>' if percent else ''
-        return (f'<c:dLbls><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>{props()}<c:dLblPos val="{position}"/><c:showLegendKey val="0"/>'
+        shown = quoteattr(formats['percent' if percent else 'value'])
+        return (f'<c:dLbls><c:numFmt formatCode={shown} sourceLinked="0"/><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>{props()}<c:dLblPos val="{position}"/><c:showLegendKey val="0"/>'
                 f'<c:showVal val="{int(value)}"/><c:showCatName val="{int(category)}"/><c:showSerName val="0"/><c:showPercent val="{int(percent)}"/>'
                 f'<c:showBubbleSize val="0"/>{leaders}</c:dLbls>')
 
@@ -318,7 +357,7 @@ def chart_xml(e, font):
                  '<c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>'
                  '<c:valAx><c:axId val="500002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>'
                  f'<c:majorGridlines><c:spPr><a:ln w="6350">{rule}</a:ln></c:spPr></c:majorGridlines>{units}'
-                 '<c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>'
+                 f'<c:numFmt formatCode={quoteattr(formats["axis"])} sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>'
                  f'<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>{props()}<c:crossAx val="500001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>')
     heading = title(e['title'], int(round(size * 1.15)), True) if e.get('title') else ''
     legend = f'<c:legend><c:legendPos val="b"/><c:overlay val="0"/>{props()}</c:legend>' if many and kind != 'pie' else ''
@@ -352,14 +391,17 @@ class IconLibrary:
 
 
 class Slide:
-    def __init__(self, spec, plan, title_type, library=None, subtitles=(), slots=(), charts=None):
-        self.spec, self.plan, self.title_type, self.library = spec, plan, title_type, library
+    def __init__(self, spec, plan, chosen, library=None, charts=None):
+        self.spec, self.plan, self.title_type, self.library = spec, plan, chosen['title'], library
         # Chart parts written for the whole deck, shared between slides so each gets its own number.
         self.charts = charts if charts is not None else []
         # Element IDs that fill the layout's subtitle placeholders, paired with each placeholder's idx.
-        self.placeholders = dict(zip(spec.get('placeholders', []), subtitles))
+        self.placeholders = dict(zip(spec.get('placeholders', []), chosen['subtitles']))
+        # How each of them aligns its text, which right-to-left words turn around.
+        self.aligned = dict(zip(spec.get('placeholders', []), (box and box['align'] for box in chosen['subtitleBoxes'])))
+        self.title_align = chosen['titleBox'] and chosen['titleBox']['align']
         # Image IDs that fill the layout's picture placeholders, paired with each slot's idx and size.
-        self.slots = dict(zip(spec.get('pictures', []), slots))
+        self.slots = dict(zip(spec.get('pictures', []), chosen['slots']))
         self.numbers, self.next = {}, 2
         self.rels, self.media = [], {}
         self.report = {'id': spec['id'], 'titlePlaceholder': False, 'attached': [], 'unattached': [], 'groups': [], 'icons': [], 'charts': []}
@@ -379,18 +421,32 @@ class Slide:
 
     def title(self, e):
         if not self.title_type:
-            # A chosen layout without a title placeholder (a closing or logo slide) shows no title; the slide keeps its name in notes and outline tools.
-            return '' if self.spec.get('layout') else self.textbox(e)
+            # A chosen layout without a title placeholder (a closing or logo slide) shows no title; the slide keeps it as its name.
+            if not self.spec.get('layout'):
+                return self.textbox(e)
+            self.name = e['text']
+            return ''
         self.report['titlePlaceholder'] = True
-        lines = ''.join(f'<a:p><a:r><a:rPr lang="en-US" dirty="0"/><a:t>{text(line)}</a:t></a:r></a:p>' for line in e['text'].split('\n'))
+        style, place, look = self.plan.get('titleStyle'), '<p:spPr/>', None
+        if style:
+            # The generated layout holds the brand's title box and style. A title that differs says so itself.
+            if any(emu(e[k]) != emu(style[k]) for k in ('x', 'y', 'width', 'height')):
+                place = f'<p:spPr>{xfrm(e)}</p:spPr>'
+            same = all(e.get(k) == style[k] for k in ('fontSize', 'bold', 'color')) and not any(e.get(k) for k in ('fill', 'strike', 'runs')) and e.get('align', 'left') == 'left'
+            if not same:
+                place = f'<p:spPr>{xfrm(e)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>{fill(e.get("fill"))}</p:spPr>'
+                look = body(e, self.plan['font'], 3.6, 't', self.plan.get('codeFont'))
+        lines = ''.join(f'<a:p>{inherited(line, self.title_align)}<a:r><a:rPr lang="en-US" dirty="0"/><a:t>{text(line)}</a:t></a:r></a:p>' for line in e['text'].split('\n'))
+        look = look or f'<p:txBody><a:bodyPr/><a:lstStyle/>{lines}</p:txBody>'
         return (f'<p:sp><p:nvSpPr><p:cNvPr id="{self.numbers[e["id"]]}" name={quoteattr(e["id"])}/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
-                f'<p:nvPr><p:ph type="{self.title_type}"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{lines}</p:txBody></p:sp>')
+                f'<p:nvPr><p:ph type="{self.title_type}"/></p:nvPr></p:nvSpPr>{place}{look}</p:sp>')
 
     def placeholder(self, e):
         """Text written into one of the layout's own subtitle placeholders, inheriting its position and style; code keeps its font."""
         def run(code):
             return f'<a:rPr lang="en-US" dirty="0">{face(self.plan.get("codeFont", "Courier New"), True)}</a:rPr>' if code else '<a:rPr lang="en-US" dirty="0"/>'
-        lines = ''.join('<a:p>' + ''.join(f'<a:r>{run(code)}<a:t>{text(words)}</a:t></a:r>' for words, code in line) + '</a:p>' for line in lines_of(e))
+        lines = ''.join(f'<a:p>{inherited("".join(words for words, _ in line), self.aligned[e["id"]])}' + ''.join(f'<a:r>{run(code)}<a:t>{text(words)}</a:t></a:r>' for words, code in line) + '</a:p>'
+                        for line in lines_of(e))
         return (f'<p:sp><p:nvSpPr><p:cNvPr id="{self.numbers[e["id"]]}" name={quoteattr(e["id"])}/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr>'
                 f'<p:nvPr><p:ph type="subTitle" idx="{self.placeholders[e["id"]]}"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{lines}</p:txBody></p:sp>')
 
@@ -478,8 +534,14 @@ class Slide:
             head = row == 0
             ink = e.get('headerColor' if head else 'color', '#000000')
             back = e.get('headerFill') if head else e.get('bodyFill')
-            lines = ''.join(f'<a:p><a:r><a:rPr lang="en-US" sz="{size}" b="{1 if head else 0}" dirty="0">{fill(ink)}<a:latin typeface={quoteattr(font)}/>'
-                            f'<a:cs typeface={quoteattr(font)}/></a:rPr><a:t>{text(line)}</a:t></a:r></a:p>' for line in value.split('\n'))
+
+            def paragraph(line):
+                line, indent, mark_ = bullet(line, size / 100)
+                # An ordinary line says nothing, as before: a table cell starts at the left and has no bullet.
+                props = f'<a:pPr{indent if "buChar" in mark_ else ""}{direction(line)}>{mark_ if "buChar" in mark_ else ""}</a:pPr>' if 'buChar' in mark_ or right_to_left(line) else ''
+                return (f'<a:p>{props}<a:r><a:rPr lang="en-US" sz="{size}" b="{1 if head else 0}" dirty="0">{fill(ink)}<a:latin typeface={quoteattr(font)}/>'
+                        f'<a:cs typeface={quoteattr(font)}/></a:rPr><a:t>{text(line)}</a:t></a:r></a:p>')
+            lines = ''.join(paragraph(line) for line in value.split('\n'))
             # A border between two rows belongs to both cells, so the line under a row is also written as the top of the next.
             none, hair = '<a:{0} w="0"><a:noFill/></a:{0}>', '<a:{0} w="9525">' + rule + '</a:{0}>'
             edge = ''.join((hair if side == 'lnB' and not head or side == 'lnT' and row > 1 else none).format(side) for side in ('lnL', 'lnR', 'lnT', 'lnB'))
@@ -705,9 +767,11 @@ class Slide:
 
     def xml(self):
         self.plan_connectors = {c['id']: c for c in self.spec.get('connectors', [])}
+        self.name = None
         shapes = ''.join(self.draw(node) for node in self.grouped())
+        name = f' name={quoteattr(" ".join(self.name.split()))}' if self.name else ''
         background = f'<p:bg><p:bgPr>{fill(self.plan["canvasBackground"])}<a:effectLst/></p:bgPr></p:bg>' if self.plan.get('canvasBackground') else ''
-        return (f'{HEAD}<p:sld {NS}><p:cSld>{background}<p:spTree>{TREE}{shapes}</p:spTree></p:cSld>'
+        return (f'{HEAD}<p:sld {NS}><p:cSld{name}>{background}<p:spTree>{TREE}{shapes}</p:spTree></p:cSld>'
                 '<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>')
 
 
@@ -720,7 +784,7 @@ def flatten(nodes):
 
 
 def notes_xml(value):
-    lines = ''.join(f'<a:p><a:r><a:rPr lang="en-US" dirty="0"/><a:t>{text(line)}</a:t></a:r></a:p>' for line in value.split('\n'))
+    lines = ''.join(f'<a:p>{inherited(line, None)}<a:r><a:rPr lang="en-US" dirty="0"/><a:t>{text(line)}</a:t></a:r></a:p>' for line in value.split('\n'))
     return (f'{HEAD}<p:notes {NS}><p:cSld><p:spTree>{TREE}'
             '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Slide Image"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr>'
             '<p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>'
@@ -760,9 +824,53 @@ def reachable(parts):
     return seen
 
 
-def mark():
-    """The shared Harness Slides mark module beside this file."""
-    spec = importlib.util.spec_from_file_location('harness_pptx_mark', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pptx_mark.py'))
+A = '{http://schemas.openxmlformats.org/drawingml/2006/main}'
+P = '{http://schemas.openxmlformats.org/presentationml/2006/main}'
+
+
+def holders(root):
+    """Every placeholder shape of a layout or master, as (type, idx, shape)."""
+    found = []
+    for shape in root.iter(f'{P}sp'):
+        tag = shape.find(f'{P}nvSpPr/{P}nvPr/{P}ph')
+        if tag is not None:
+            found.append((tag.get('type', 'obj'), tag.get('idx'), shape))
+    return found
+
+
+def placeholder_box(shape, master, kind):
+    """A placeholder's box in points and its first-level type style, following it from the layout to the master and the master's text styles.
+
+    None when the template gives no size anywhere, so nothing is measured against a guess.
+    """
+    family = {'title': ('title', 'ctrTitle'), 'subTitle': ('subTitle', 'body')}['title' if kind in ('title', 'ctrTitle') else 'subTitle']
+    parent = next((s for want in family for t, _, s in holders(master) if t == want), None)
+    chain = [s for s in (shape, parent) if s is not None]
+    frame = next((x for x in (s.find(f'{P}spPr/{A}xfrm') for s in chain) if x is not None and x.find(f'{A}off') is not None and x.find(f'{A}ext') is not None), None)
+    if frame is None:
+        return None
+    levels = [s.find(f'{P}txBody/{A}lstStyle/{A}lvl1pPr') for s in chain]
+    levels.append(master.find(f'{P}txStyles/{P}{"titleStyle" if family[0] == "title" else "bodyStyle"}/{A}lvl1pPr'))
+    levels = [x for x in levels if x is not None]
+    bodies = [x for x in (s.find(f'{P}txBody/{A}bodyPr') for s in chain) if x is not None]
+
+    def style(name, missing):
+        return next((x.get(name) for x in (level.find(f'{A}defRPr') for level in levels) if x is not None and x.get(name) is not None), missing)
+
+    def inset(name, missing):
+        return int(next((x.get(name) for x in bodies if x.get(name) is not None), missing)) / EMU
+    spacing = next((x for x in (level.find(f'{A}lnSpc/{A}spcPct') for level in levels) if x is not None), None)
+    at, size = frame.find(f'{A}off'), frame.find(f'{A}ext')
+    return {'x': int(at.get('x')) / EMU, 'y': int(at.get('y')) / EMU, 'width': int(size.get('cx')) / EMU, 'height': int(size.get('cy')) / EMU,
+            'left': inset('lIns', 91440), 'right': inset('rIns', 91440), 'top': inset('tIns', 45720), 'bottom': inset('bIns', 45720),
+            'size': int(style('sz', 1800)) / 100, 'bold': style('b', '0') in ('1', 'true'), 'caps': style('cap', 'none') == 'all',
+            'lineMultiple': float(spacing.get('val').rstrip('%')) / (100 if spacing.get('val').endswith('%') else 100000) if spacing is not None else 1.0,
+            'align': next((level.get('algn') for level in levels if level.get('algn')), 'l')}
+
+
+def helper(name):
+    """A module shared by the new-deck writers, from beside this file."""
+    spec = importlib.util.spec_from_file_location(f'harness_{name}', os.path.join(os.path.dirname(os.path.abspath(__file__)), f'{name}.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -777,9 +885,11 @@ def emit(template, plan_path, output, layout_part=None):
             plan = json.load(stream)
     with zipfile.ZipFile(template) as source:
         parts = {i.filename: source.read(i) for i in source.infolist() if not i.is_dir()}
-    layout = plan['layoutPart']
+    layout, finish = plan['layoutPart'], helper('pptx_finish')
     if layout not in parts:
         raise ValueError(f'Template has no {layout}')
+    if plan.get('titleStyle'):
+        finish.add_title_placeholder(parts, plan['titleStyle'])
     presentation = parts['ppt/presentation.xml'].decode('utf-8')
     for stale in ('p14:sectionLst', 'p:custShowLst'):
         presentation = re.sub(rf'<{stale}\b.*?</{stale}>', '', presentation, flags=re.S)
@@ -816,7 +926,11 @@ def emit(template, plan_path, output, layout_part=None):
                 at, size = re.search(r'<a:off x="(-?\d+)" y="(-?\d+)"', shape), re.search(r'<a:ext cx="(\d+)" cy="(\d+)"', shape)
                 frame = (at.groups() + size.groups()) if at and size else None
                 break
-        return {'part': part, 'name': tidy(html.unescape(name.group(1))) if name else part, 'title': title.group(1) if title else None, 'subtitles': subtitles, 'pictures': pictures, 'slots': slots, 'bodies': bodies, 'frame': frame}
+        # Each text placeholder's box and type style, so words can be measured where the template puts them.
+        held, over = holders(ET.fromstring(parts[part])), master_root()
+        boxes = [next((placeholder_box(s, over, 'subTitle') for t, i, s in held if t == 'subTitle' and i == str(idx)), None) for idx in subtitles]
+        heading = next((placeholder_box(s, over, 'title') for t, _, s in held if t in ('title', 'ctrTitle')), None)
+        return {'titleBox': heading, 'subtitleBoxes': boxes, 'part': part, 'name': tidy(html.unescape(name.group(1))) if name else part, 'title': title.group(1) if title else None, 'subtitles': subtitles, 'pictures': pictures, 'slots': slots, 'bodies': bodies, 'frame': frame}
 
     # A template can carry several masters that reuse layout names. Only the default layout's master is offered,
     # so a cover cannot land on a different master's artwork.
@@ -828,6 +942,11 @@ def emit(template, plan_path, output, layout_part=None):
         return None
 
     family = master_of(layout)
+
+    @functools.lru_cache(maxsize=None)
+    def master_root():
+        return ET.fromstring(parts[family]) if family in parts else ET.Element('none')
+
     candidates = [n for n in sorted(parts, key=lambda n: (len(n), n)) if re.fullmatch(r'ppt/slideLayouts/slideLayout\d+\.xml', n) and master_of(n) == family]
     layouts = [describe(n) for n in candidates]
     for item in layouts:
@@ -849,6 +968,17 @@ def emit(template, plan_path, output, layout_part=None):
         return {'layouts': [{k: v for k, v in item.items() if k not in ('part', 'frame', 'bodies', 'slots')} for item in unique], 'default': next(i['name'] for i in layouts if i['default'])}
     notes_master = next((n for n in sorted(parts) if re.fullmatch(r'ppt/notesMasters/notesMaster\d+\.xml', n)), None)
     ids, new_rels, overrides, report, charts = [], [], [], [], []
+    if not notes_master and any(spec.get('notes') for spec in plan['slides']):
+        # A template that has never held notes has no notes master. The deck gets a plain one on the template's own theme.
+        notes_master, added = finish.add_notes_master(parts, family)
+        overrides += added
+        number = max(used | {0}) + 1
+        used.add(number)
+        new_rels.append(f'<Relationship Id="rId{number}" Type="{REL}/notesMaster" Target="{posixpath.relpath(notes_master, "ppt")}"/>')
+        presentation = re.sub(r'<p:notesMasterIdLst\s*/>|<p:notesMasterIdLst\b.*?</p:notesMasterIdLst>', '', presentation, flags=re.S)
+        if '</p:sldMasterIdLst>' not in presentation:
+            raise ValueError('ppt/presentation.xml has no slide master list, so speaker notes cannot be added; remove the notes')
+        presentation = presentation.replace('</p:sldMasterIdLst>', f'</p:sldMasterIdLst><p:notesMasterIdLst><p:notesMasterId r:id="rId{number}"/></p:notesMasterIdLst>', 1)
     library = IconLibrary(plan['iconLibrary']['path'], plan['iconLibrary']['index']) if plan.get('iconLibrary') else None
     for index, spec in enumerate(plan['slides'], 1):
         if spec.get('layout') == '@subtitled':
@@ -868,7 +998,7 @@ def emit(template, plan_path, output, layout_part=None):
             raise ValueError(f'{spec["id"]}: layout {chosen["name"]} has {len(chosen["subtitles"])} subtitle placeholders; remove the extra text')
         if len(spec.get('pictures', [])) > len(chosen['slots']):
             raise ValueError(f'{spec["id"]}: layout {chosen["name"]} has no picture slot; remove the picture')
-        slide = Slide(spec, plan, chosen['title'], library, chosen['subtitles'], chosen['slots'], charts)
+        slide = Slide(spec, plan, chosen, library, charts)
         written = len(charts)
         slide.relate(f'{REL}/slideLayout', posixpath.relpath(chosen['part'], 'ppt/slides'))
         slide.report['layout'] = chosen['name']
@@ -876,8 +1006,6 @@ def emit(template, plan_path, output, layout_part=None):
         # A name no template uses, so nothing left in the template can point at a new slide by accident.
         part = f'ppt/slides/harnessSlide{index}.xml'
         if spec.get('notes'):
-            if not notes_master:
-                raise ValueError('Template has no notes master; remove the notes or use a template that has one')
             notes = f'ppt/notesSlides/harnessNotes{index}.xml'
             parts[notes] = notes_xml(spec['notes']).encode('utf-8')
             parts[rels_path(notes)] = rels_xml([('rId1', f'{REL}/notesMaster', posixpath.relpath(notes_master, 'ppt/notesSlides')),
@@ -911,6 +1039,8 @@ def emit(template, plan_path, output, layout_part=None):
     parts['ppt/presentation.xml'] = presentation.encode('utf-8')
     parts['ppt/_rels/presentation.xml.rels'] = before('ppt/_rels/presentation.xml.rels', pres_rels, '</Relationships>', ''.join(new_rels)).encode('utf-8')
 
+    # The template's own title, author, company and thumbnail describe the template, not this deck.
+    finish.identify(parts, plan.get('title') or 'Presentation', len(report), sum(bool(spec.get('notes')) for spec in plan['slides']))
     keep = reachable(parts) | {'[Content_Types].xml'}
     removed = sorted(n for n in parts if n not in keep)
     for name in removed:
@@ -945,7 +1075,7 @@ def emit(template, plan_path, output, layout_part=None):
     added = ''.join(f'<Override PartName="/{name}" ContentType="{kind}"/>' for name, kind in overrides)
     parts['[Content_Types].xml'] = before('[Content_Types].xml', types, '</Types>', defaults + added).encode('utf-8')
     # Every deck this writer builds carries the Harness Slides mark, defined once in pptx_mark.py.
-    mark().mark_parts(parts)
+    finish.mark.mark_parts(parts)
 
     with open(output, 'xb') as stream:
         try:

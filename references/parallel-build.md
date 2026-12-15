@@ -23,12 +23,12 @@ out of order, retitled or given a changed `intent`.
 Give each slide speaker `notes`. Check with `compose compile` and no `--output`
 until it fits, then preview your slides together and inspect every image. Name
 your weakest slide and explain its observed defect or why it passes inspection.
-Repair only observed defects, within two repair rounds total, including that
-slide. After each repair, preview the changed revision and inspect every changed
-image. Return remaining defects to the lead after that bound. Drive previews
-share the preview pool: pass the brief's `--pool-size`, and omit `--file-id` or
-pass your latest `pool.receipt`; a refused receipt means another preview took
-the file, so preview again.
+Repair only observed defects, at most two revisions per slide. After each repair,
+preview the changed revision and inspect every changed image. Return remaining
+defects to the lead after that. Workers can preview at the same time. Drive
+previews share the preview pool: pass the brief's `--pool-size`, and omit
+`--file-id` or pass your latest `pool.receipt`. A refused receipt means another
+preview took the file, so preview again.
 
 If inspection finds no actionable defect and nothing changes, return the existing
 inspected preview and its still-valid receipt; do not invent a fix or another

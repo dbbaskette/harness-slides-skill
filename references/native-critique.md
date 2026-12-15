@@ -63,9 +63,8 @@ node scripts/harness-slides.mjs review --output REVIEW --mark 1,2 --revision REV
 ```
 
 Pixel notes and structured critique are separate. Both must be current before
-`design present` opens the final user-review checkpoint. Preparation with changed
-native revision, snapshots, design decisions or image bytes invalidates affected
-review/acceptance; creative review cannot be downgraded by omitting its inputs.
+`design present` opens the final user-review checkpoint. Any later change
+invalidates the affected review and acceptance.
 
 For a compiled PPTX, bind native pixels to its built quality report and proposal:
 

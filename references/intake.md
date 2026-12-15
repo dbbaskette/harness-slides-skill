@@ -8,6 +8,7 @@ For an existing presentation, offer these editing freedoms:
 
 - **Brand only:** apply the selected brand's approved fonts, colors and identity;
   retain slide count/order, content and composition. Do not add decorative icons.
+  Use `harness-brand` rebranding.
 - **Recreate:** rebuild a source that cannot be patched in place (a PDF, a poster,
   an image, a deck from another tool), or a deck the user wants in a brand but
   looking the same, as native slides. Retain the wording, the source's own

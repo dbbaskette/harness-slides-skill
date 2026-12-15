@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Refresh instructions only. All executable operations use the installed runtime.
 // Start and resume check for current guidance. The task ID survives guidance and runtime updates.
-import { readFile, writeFile, mkdir, rename, rm, lstat, readdir, realpath, open } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rename, rm, lstat, readdir, realpath } from 'node:fs/promises';
 import { resolve, join, dirname, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { stableRuntime } from './lib/runtime-address.mjs';
-import { exec, hash as sha } from './lib/common.mjs';
+import { exec, hash as sha, removeOnStop, withLock } from './lib/common.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const sources = {
   'harness-slides': { skill: 'harness-slides', repository: 'https://github.com/dbbaskette/harness-slides-skill.git' },
@@ -161,11 +161,14 @@ async function lastCompatible(repository, source, commit, listing, config, needs
 // A guidance folder that ships with an offline installation, instead of public main: the same allowlisted files, the
 // same size and compatibility limits, and the commit it was built from as the revision. No Git or network is used.
 // The folder holds SKILL.md, references/, guidance/manifest.json and guidance-source.json ({schema, skill, revision}).
-async function localGuidance(dir, config) {
+async function localGuidance(dir, config, revision) {
   const base = await realpath(resolve(dir));
   if (!(await lstat(base)).isDirectory()) throw new Error('Bundled guidance must be a folder.');
-  const record = JSON.parse(await file(join(base, 'guidance-source.json')));
-  if (record?.schema !== 1 || record.skill !== config.skill || typeof record.revision !== 'string' || !revisionPattern.test(record.revision)) throw new Error('Invalid bundled guidance source record.');
+  if (revision === undefined) {
+    const record = JSON.parse(await file(join(base, 'guidance-source.json')));
+    if (record?.schema !== 1 || record.skill !== config.skill || typeof record.revision !== 'string' || !revisionPattern.test(record.revision)) throw new Error('Invalid bundled guidance source record.');
+    revision = record.revision;
+  }
   const manifest = JSON.parse(await file(join(base, 'guidance', 'manifest.json')));
   if (manifest?.schema !== 1 || manifest.skill !== config.skill || manifest.entry !== 'SKILL.md') throw new Error('Unsupported guidance contract.');
   if (typeof manifest.minimumRuntime !== 'string' || !/^\d+\.\d+\.\d+$/.test(manifest.minimumRuntime)) throw new Error('Invalid bundled guidance manifest: minimumRuntime must be a version like 1.2.3.');
@@ -184,7 +187,19 @@ async function localGuidance(dir, config) {
     try { await lstat(join(base, top)); } catch (error) { if (error.code === 'ENOENT') continue; throw error; }
     await walk(top);
   }
-  return { commit: record.revision, listing, needs: manifest.minimumRuntime };
+  return { commit: revision, listing, needs: manifest.minimumRuntime };
+}
+// A first start without a network: the guidance this runtime was installed with. An installed SKILL.md is the bootstrap,
+// so the installer keeps the full one in guidance/. No commit is known for it; its revision is the digest of its files,
+// and the next resume with a network replaces it with main's.
+async function installedGuidance(runtime, config) {
+  const entry = join(runtime, 'guidance', 'SKILL.md');
+  if (!await lstat(entry).then(stat => stat.isFile(), () => false)) return null;
+  const local = await localGuidance(runtime, config, ''), files = {};
+  const skill = await file(entry), item = local.listing.find(x => x.name === 'SKILL.md');
+  Object.assign(item, { size: skill.length, read: async () => skill });
+  for (const each of local.listing) files[each.name] = sha(await each.read());
+  return { ...local, commit: sha(JSON.stringify(files)), minimum: local.needs, latest: undefined, behind: false, offline: true };
 }
 // An offline installation (the macOS bundle) carries its guidance inside the runtime, in bundled-guidance/ with its
 // guidance-source.json. A start that names no folder or source then uses it, so callers that only pass a
@@ -238,6 +253,7 @@ async function writeSnapshot(tasks, task, saved, selected, record) {
   const name = saved ? id() : task;
   const stage = join(parent, '.' + name), snapshot = join(parent, name);
   await mkdir(stage, { mode: 0o700 });
+  const kept = removeOnStop(stage);
   try {
     const files = {};
     for (const item of selected) {
@@ -254,7 +270,7 @@ async function writeSnapshot(tasks, task, saved, selected, record) {
     }
     return snapshot;
   } finally {
-    await rm(stage, { recursive: true, force: true });
+    await rm(stage, { recursive: true, force: true }); kept();
   }
 }
 
@@ -271,7 +287,8 @@ async function onlineGuidance(cache, config, source, saved) {
     await git(repository, 'init', '--quiet', '--bare', '--template=', '--initial-branch=main');
     await git(repository, 'fetch', '--quiet', '--no-tags', '--depth=1', source, 'refs/heads/main');
   } catch (error) {
-    if (saved) return null;
+    const installed = saved ? null : await installedGuidance(config.runtime, config);
+    if (saved || installed) return installed;
     throw error;
   }
   // Invalid or incompatible remote instructions must never be treated as an outage.
@@ -288,11 +305,7 @@ async function onlineGuidance(cache, config, source, saved) {
 async function sync({ project, runtime = root, source, fromDir, task, cached = false }) {
   const config = await settings(runtime), cache = await cacheFor(project, config, !task);
   const tasks = join(cache, 'tasks');
-  const lock = cached ? null : await open(join(cache, '.sync-lock'), 'wx', 0o600).catch(error => {
-    if (error.code === 'EEXIST') throw new Error('Another guidance refresh is running; retry after it finishes.');
-    throw error;
-  });
-  try {
+  const refresh = async () => {
     const saved = task && await savedGuidance(tasks, task, config);
     const started = saved?.pin.runtimeVersion;
     const runtimeVersion = typeof started === 'string' && /^\d+\.\d+\.\d+$/.test(started) ? started : config.version;
@@ -330,9 +343,10 @@ async function sync({ project, runtime = root, source, fromDir, task, cached = f
         checkSize(item.size);
         if (!validPath(item.name) || item.mode !== '100644' || item.type !== 'blob') throw new Error('Guidance must contain regular non-executable files only.');
       }
-      const bundled = fromDir !== undefined;
+      const bundled = fromDir !== undefined, local = bundled || next.offline;
       result.revision = commit;
-      result.freshness = bundled ? 'bundled' : behind ? 'last-compatible' : saved ? 'current-at-resume' : 'current-at-start';
+      result.freshness = next.offline ? 'offline' : bundled ? 'bundled' : behind ? 'last-compatible' : saved ? 'current-at-resume' : 'current-at-start';
+      if (next.offline) notices.push('Could not check for newer guidance. Using the guidance installed with this runtime.');
       if (behind) {
         result.currentMinimumRuntime = needs;
         notices.push(`Using older guidance: the installed runtime is ${config.version} and current guidance needs ${needs} or newer. Update with this skill’s trusted installer to use current guidance.`);
@@ -347,7 +361,7 @@ async function sync({ project, runtime = root, source, fromDir, task, cached = f
           if (bundled ? sha(await item.read()) !== saved.pin.files[item.name] : saved.objects.get(item.name) !== item.id) throw mismatch;
         }
       } else {
-        if (!bundled) await readBlobs(next.repository, selected);
+        if (!local) await readBlobs(next.repository, selected);
         await directory(tasks);
         snapshot = await writeSnapshot(tasks, result.task, saved, selected, {
           schema: 1, skill: config.skill, repository: config.repository, revision: commit, task: result.task,
@@ -359,9 +373,8 @@ async function sync({ project, runtime = root, source, fromDir, task, cached = f
     result.guidance = join(snapshot, 'SKILL.md');
     if (notices.length) result.notice = notices.join(' ');
     return result;
-  } finally {
-    if (lock) { await lock.close(); await rm(join(cache, '.sync-lock')); }
-  }
+  };
+  return cached ? refresh() : withLock(join(cache, '.sync-lock'), refresh, { busy: 'Another guidance refresh is running; retry after it finishes' });
 }
 
 export async function start({ project, runtime, source, revision, fromDir } = {}) {
@@ -377,7 +390,7 @@ async function main() {
   const { values, positionals } = parseArgs({ options: { project: { type: 'string' }, task: { type: 'string' }, 'from-dir': { type: 'string' }, help: { type: 'boolean' } }, allowPositionals: true });
   const [action, ...extra] = positionals;
   if (values.help || !action) {
-    console.log('Usage: node scripts/sync-guidance.mjs start|resume|cached --project DIR [--task ID] [--from-dir DIR]\nstart and resume check main for compatible guidance. Offline bundles use their installed guidance.\ncached reads the last verified snapshot without checking for updates. Executable helpers always stay local.');
+    console.log('Usage: node scripts/sync-guidance.mjs start|resume|cached --project DIR [--task ID] [--from-dir DIR]\nstart and resume check main for compatible guidance. Without a network, start uses the guidance installed with this runtime and resume the last verified snapshot. Offline bundles use their installed guidance.\ncached reads the last verified snapshot without checking for updates. Executable helpers always stay local.');
     return;
   }
   if (extra.length || !values.project || !['start', 'resume', 'cached'].includes(action)) throw new Error('Choose an action and --project DIR.');

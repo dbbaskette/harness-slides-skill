@@ -13,7 +13,14 @@ agent handles the story, design, build, and visual review.
 ### 1. Install
 
 You need **Git**, **Node.js 22+**, **Python 3.9+**, and one of the agents above.
-Run this in your terminal:
+To let the agent look at finished slides, also install **LibreOffice** and
+**Poppler**. On a Mac:
+
+```sh
+brew install --cask libreoffice && brew install poppler
+```
+
+Then run this in your terminal:
 
 ```sh
 git clone --branch main --depth 1 https://github.com/dbbaskette/harness-slides-skill.git
@@ -23,6 +30,8 @@ bash scripts/Install-Harness-Slides.sh
 
 This installs the current runtime from `main` and reports its version. The installer adds the skill to all three agents. Look for `"status": "installed"`
 and `"dependencies": "installed"` in the result, then start a new agent session.
+To check your setup, ask the agent: “Is Harness Slides ready to make and review a
+PowerPoint deck?”
 
 [Tagged releases](https://github.com/dbbaskette/harness-slides-skill/releases)
 · [Release notes](docs/releases.md)
@@ -78,12 +87,23 @@ revision needs its original draft.
 
 | Want | Include in your request |
 | --- | --- |
-| PowerPoint | “Editable PowerPoint” or “.pptx.” No Google account is needed. |
-| Google Slides | “Google Slides.” This is the default and needs authorized Google access. |
-| Your branding | Supply a company template or name an installed brand skill and the brand to use. |
+| PowerPoint | “Editable PowerPoint” or “.pptx.” Reviewing it needs LibreOffice and Poppler, not a Google account. |
+| Google Slides | “Google Slides.” This is the default and needs [Google access](#google-access) and Poppler. |
+| Your branding | Name your brand if you have [Harness Brand](#working-with-brands), or supply a company template. |
 | A neutral look | Ask for an unbranded deck. Branding is optional. |
 
-For Google access, see [Google setup](references/google-slides.md).
+### Google access
+
+Install the Google Cloud CLI (on a Mac, `brew install --cask gcloud-cli`), then
+sign in with access to your Drive:
+
+```sh
+gcloud auth login --enable-gdrive-access --force
+```
+
+You need no Google Cloud project. The agent builds a PowerPoint file and imports it
+as a new Google Slides deck. It never changes your original. Previews use a few
+reusable files in a Drive folder named `Harness Slides previews`.
 
 ## Edit a deck or continue later
 
@@ -91,6 +111,7 @@ Use the same skill entrypoint for follow-up requests:
 
 | Task | Example request |
 | --- | --- |
+| Review a deck | “Review launch.pptx slide by slide and list the problems, worst first. Don't change it.” |
 | Polish an existing deck | “Polish launch.pptx on slides 3–6. Keep the wording, slide order, and notes. Work on a copy.” |
 | Revise one slide | “Make slide 4 easier to read. Keep its claims and chart data.” |
 | Open the editor | “Open the preview studio for ./deck-work.” |
@@ -134,10 +155,9 @@ instead. Check the native render before sharing.
 Supply your own images, or ask for a custom illustration. Built-in custom image
 generation uses the **Gemini API**, requires `GEMINI_API_KEY`, and is paid. The
 agent explains the planned images and cost and waits for approval before
-creating them. Never paste API keys into chat.
-
-The Gemini API route is not yet verified live. See [image setup and usage](references/images.md)
-for key setup, provider options, and limitations.
+creating them. To set it up, [create an API key](https://aistudio.google.com/apikey)
+and put it in your environment as `GEMINI_API_KEY`. Never paste it into chat.
+This route has not yet been checked against the live service.
 
 ## Need help?
 
@@ -147,8 +167,8 @@ for key setup, provider options, and limitations.
   belong in your agent's chat.
 - **A build or render tool is missing:** ask the agent to check the prerequisites
   and prepare the required local tools.
-- **Google access is unavailable:** follow [Google setup](references/google-slides.md)
-  or request a local PowerPoint deck.
+- **Google access is unavailable:** sign in again as [above](#google-access), or
+  ask for a PowerPoint deck.
 
 ## Update Harness Slides
 
@@ -171,22 +191,9 @@ See [versions and updates](docs/releases.md) for compatibility details.
 
 ## For developers
 
-Studio loads slide markup on demand. Search covers the whole deck, including
-slides whose thumbnails have yet to load. The CLI loads modules by command
-and reads version history concurrently.
-In a local test with 50 saved versions, median workspace status time fell
-from 25.5 ms to 4.0 ms compared with 1.7.0 (11 runs after warmup, macOS,
-Node.js 22.23.1). Loading only the guidance needed for the current step
-reduced estimated startup instructions from 1,627 to 932 tokens.
-
-The [context report](docs/context-usage.md) estimates 7,344 tokens for the
-full composed-deck guidance and contracts, down from 10,600 in 1.7.1. It
-measures instructions and sample helper output. Deck content, conversation
-and actual model usage vary.
-
 See [development setup and checks](docs/development.md),
-[verification and known limits](docs/verification.md), and
-[instruction context measurements](docs/context-usage.md).
+[verification records](docs/verification.md), and
+[how many tokens the instructions take](docs/context-usage.md).
 
 ## macOS zip (maintainers)
 
@@ -205,5 +212,5 @@ packs. Company assets stay in that separate folder; these public skills do not
 include them or require access to a private brand repository.
 
 Harness Brand supplies the selected visual contract, templates and icons; Harness
-Slides creates and redesigns editable decks. For content-preserving branding of an
-existing Google deck or Doc, use Harness Brand’s shared `rebrand` workflow.
+Slides creates and redesigns editable decks. To put an existing Google deck or Doc
+in your brand without changing its content, ask for Harness Brand's rebranding.
