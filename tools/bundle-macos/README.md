@@ -57,13 +57,13 @@ The build:
    skill starts work with `sync-guidance.mjs start --from-dir <bundle>/runtime/bundled-guidance`,
    and a runtime carrying that folder uses it for any `start` given no folder or revision, so
    Harness Brand's `guidance start` (which passes only a project) is offline too. No Git.
-4. Takes `pdftoppm` and `pdfinfo` with every non-system library they load from Homebrew's
+4. Takes `pdftoppm`, `pdfinfo` and `pdftotext` with every non-system library they load from Homebrew's
    bottles for macOS 15 (`arm64_sequoia`), pinned with their sha256 in `poppler-bottles.json`
    and downloaded from ghcr.io, not from the build Mac's Homebrew, whose builds target the build
    Mac's own macOS. Resolves the bottles' `@@HOMEBREW_PREFIX@@` load paths, rewrites the install
    names to `@loader_path`, removes the rpaths, re-signs each file ad hoc (`codesign -f -s -`)
    and adds a fontconfig file pointing at macOS's fonts.
-5. Adds the `wrappers/` (`bin/node`, `python3`, `gcloud`, `pdftoppm`, `pdfinfo`,
+5. Adds the `wrappers/` (`bin/node`, `python3`, `gcloud`, `pdftoppm`, `pdfinfo`, `pdftotext`,
    `harness-slides`; `env.sh` also sets `HARNESS_SLIDES_ROOT` to the bundle's runtime).
 6. Copies Harness Brand into `harness-brand/` without its installed `rebrand/.venv`,
    `rebrand/.state` and `brand-skills/` (not relocatable; the installer makes them again), and
@@ -87,7 +87,8 @@ The build:
    (`auth activate-refresh-token`) are refused without any Python import error,
    the example composition compiles and renders with the trimmed `node_modules`, `vendor/python/bin` holds only `python3`, each runtime npm dependency imports, no Poppler
    file refers to Homebrew, offline guidance starts succeed both ways, the bundled Harness Brand runs and finds
-   every brand usable, and the rebranding requirements install offline from `wheels/`. Then
+   every brand usable, the rebranding requirements install offline from `wheels/`, and the rebranding Python, started
+   directly as a brand shortcut does, finds `gcloud`, `pdftoppm` and `pdftotext` (Harness Brand 1.6.1 or later). Then
    removes the `__pycache__` folders the checks wrote, adds the per-component digests to
    `bundle.json` (`components`, used by upgrades) and zips with `ditto`.
 
@@ -132,7 +133,7 @@ harness-slides-macos-arm64-<version>/
     licenses/ bundle.json  THIRD_PARTY_NOTICES.md  Harness Slides Cheat Sheet.pdf
 ```
 
-The runtime is unchanged: it finds `python3`, `pdftoppm`, `pdfinfo` and `gcloud` by name,
+The runtime is unchanged: it finds `python3`, `pdftoppm`, `pdfinfo`, `pdftotext` and `gcloud` by name,
 and the bundled `bin/node` puts the bundle's `bin/` first on PATH for everything it starts.
 The installed `SKILL.md` names the installed folder (filled in by `install.sh`) and tells
 the agent to run every command with `<bundle>/bin/node`.

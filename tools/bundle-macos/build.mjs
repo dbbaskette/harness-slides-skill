@@ -126,7 +126,7 @@ pruneNodeModules(join(runtime, 'node_modules'));
 archive(['SKILL.md', 'references', 'guidance'], guidance);
 writeFileSync(join(guidance, 'guidance-source.json'), JSON.stringify({ schema: 1, skill: 'harness-slides', revision: commit }, null, 2) + '\n');
 
-// Poppler: pdftoppm and pdfinfo with every non-system library, made relative to themselves and re-signed.
+// Poppler: pdftoppm, pdfinfo and pdftotext with every non-system library, made relative to themselves and re-signed.
 const poppler = relocatePoppler(join(vendor, 'poppler'));
 
 // Wrappers.
@@ -174,7 +174,7 @@ checkMinMacOS(payload, MIN_MACOS);
 // Self-checks on the staged payload, with nothing from this machine on PATH.
 log('self-check');
 const bare = { HOME: mkdtempSync(join(tmpdir(), 'harness-bundle-home-')), PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
-for (const [tool, args] of [['node', ['--version']], ['python3', ['--version']], ['gcloud', ['--version']], ['pdftoppm', ['-v']], ['pdfinfo', ['-v']]]) {
+for (const [tool, args] of [['node', ['--version']], ['python3', ['--version']], ['gcloud', ['--version']], ['pdftoppm', ['-v']], ['pdfinfo', ['-v']], ['pdftotext', ['-v']]]) {
   const result = spawnSync(join(payload, 'bin', tool), args, { env: bare, encoding: 'utf8' });
   if (result.status !== 0) fail(`${tool} does not run from the bundle: ${(result.stderr || result.stdout || String(result.error)).split('\n')[0]}`);
   log(`  ${tool}: ${(result.stdout.trim() || result.stderr.trim()).split('\n')[0]}`);
@@ -446,7 +446,7 @@ function relocatePoppler(target) {
   const ownId = file => run('otool', ['-D', file]).split('\n')[1]?.trim();
   const rpaths = file => { const lines = run('otool', ['-l', file]).split('\n'), found = []; lines.forEach((line, i) => { if (line.trim() === 'cmd LC_RPATH') { const path = lines.slice(i + 1, i + 4).map(l => /^\s*path (.*) \(offset/.exec(l)).find(Boolean); if (path) found.push(path[1]); } }); return found; };
   const libs = new Map(), queue = [], formulas = new Map();
-  for (const tool of ['pdftoppm', 'pdfinfo']) {
+  for (const tool of ['pdftoppm', 'pdfinfo', 'pdftotext']) {
     const source = realpathSync(join(prefix, 'bin', tool));
     if (run('lipo', ['-archs', source]).trim() !== 'arm64') fail(`${source} is not an arm64-only binary`);
     const dest = join(binDir, tool); copyFileSync(source, dest);
@@ -484,7 +484,7 @@ function relocatePoppler(target) {
     if (!job.isLib) chmodSync(job.dest, 0o755); else chmodSync(job.dest, 0o644);
     const from = cellarOf(job.source); if (from && !formulas.has(from.formula)) formulas.set(from.formula, from);
   }
-  log(`poppler: ${jobs.length - 2} libraries from ${formulas.size} Homebrew bottles (${lock.tag})`);
+  log(`poppler: ${jobs.length - 3} libraries from ${formulas.size} Homebrew bottles (${lock.tag})`);
   // What was shipped, after relocation and signing: bin/<tool> and lib/<dylib> with their sha256.
   const files = Object.fromEntries(jobs.map(job => [job.dest.slice(target.length + 1), sha256(job.dest)]).sort(([a], [b]) => a.localeCompare(b)));
   // Fontconfig would look for its configuration under Homebrew; the wrappers point it here instead.
@@ -494,7 +494,7 @@ function relocatePoppler(target) {
   const notices = [...formulas.values()].sort((a, b) => (a.formula === formula ? -1 : b.formula === formula ? 1 : a.formula.localeCompare(b.formula))).map(from => {
     const pin = used[from.formula] ?? {};
     const files = readdirSync(from.root).filter(file => /^(copying|licen[cs]e|copyright|notice|lgpl|gpl|mpl|cpl)/i.test(file) && statSync(join(from.root, file)).isFile()).map(file => join(from.root, file));
-    return { formula: from.formula, component: from.formula === formula ? 'Poppler (pdftoppm, pdfinfo)' : `${from.formula} (library used by Poppler)`, version: from.version, license: pin.license ?? 'see source', source: pin.source ?? pin.homepage ?? `https://formulae.brew.sh/formula/${from.formula}`, files };
+    return { formula: from.formula, component: from.formula === formula ? 'Poppler (pdftoppm, pdfinfo, pdftotext)' : `${from.formula} (library used by Poppler)`, version: from.version, license: pin.license ?? 'see source', source: pin.source ?? pin.homepage ?? `https://formulae.brew.sh/formula/${from.formula}`, files };
   });
   // Pins only what this build used: the formulas whose bottles supplied a shipped file.
   const pinned = Object.fromEntries([...formulas.keys()].sort().map(name => [name, used[name]]));
@@ -618,14 +618,22 @@ function checkBrands(bare) {
   const expected = brandSource.brands.map(b => b.id);
   if (report.unusable?.length || JSON.stringify(report.usable) !== JSON.stringify(expected)) fail(`Bundled brands are not all usable: ${JSON.stringify(report)}`);
   log(`  harness-brand: ${expected.join(', ')} usable`);
-  const venv = mkdtempSync(join(tmpdir(), 'harness-bundle-venv-'));
+  const venv = mkdtempSync(join(tmpdir(), 'harness-bundle-venv-')); let toolsLost = null;
   try {
     run(join(payload, 'bin', 'python3'), ['-m', 'venv', join(venv, 'v')], { env: bare });
     run(join(venv, 'v', 'bin', 'python3'), ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', join(payload, 'harness-brand', 'rebrand', 'requirements.txt')], { env: { ...bare, PIP_NO_INDEX: '1', PIP_FIND_LINKS: join(payload, 'wheels'), PIP_NO_CACHE_DIR: '1', PIP_CONFIG_FILE: '/dev/null' } });
     run(join(venv, 'v', 'bin', 'python3'), ['-c', 'import pptx, docx, lxml.etree, PIL.Image'], { env: bare });
+    // A brand shortcut starts this interpreter directly, with none of the bundle's wrappers before it: Harness Brand
+    // (1.6.1 or later) must still find the bundle's tools.
+    const lookup = 'import sys, shutil; sys.path.insert(0, sys.argv[1]); import brand, render; print("\\n".join(str(shutil.which(n)) for n in sys.argv[2:]))';
+    const tools = ['gcloud', 'pdftoppm', 'pdftotext'];
+    const found = run(join(venv, 'v', 'bin', 'python3'), ['-B', '-c', lookup, join(payload, 'harness-brand', 'rebrand', 'scripts'), ...tools], { env: bare }).trim().split('\n');
+    const lost = tools.filter((tool, i) => !existsSync(found[i]) || realpathSync(found[i]) !== realpathSync(join(payload, 'bin', tool)));
+    if (lost.length) toolsLost = lost;
   } catch (error) { fail(`The rebranding runtime does not install offline from the bundled wheels: ${String(error.stderr || error.message).split('\n').slice(-3).join(' ')}`); }
   finally { rmSync(venv, { recursive: true, force: true }); }
-  log('  rebranding runtime: installs offline from the bundled wheels');
+  if (toolsLost) fail(`The bundled Harness Brand ${brandSource.hbVersion} does not find the bundle's ${toolsLost.join(', ')} when a brand shortcut starts it. Bundle Harness Brand 1.6.1 or later.`);
+  log('  rebranding runtime: installs offline from the bundled wheels; finds gcloud, pdftoppm and pdftotext without PATH');
 }
 
 function renderCheatSheet(pdf) {

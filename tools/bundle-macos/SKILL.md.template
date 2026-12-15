@@ -24,8 +24,8 @@ Run every helper command with the bundled Node, never a `node` found on PATH:
 "@BUNDLE@/bin/node" "@BUNDLE@/runtime/scripts/harness-slides.mjs" <command> ...
 ```
 
-Wherever the guidance writes `node`, `python3`, `gcloud`, `pdftoppm` or
-`pdfinfo`, use the same-named command in `@BUNDLE@/bin/`. The bundled `node`
+Wherever the guidance writes `node`, `python3`, `gcloud`, `pdftoppm`,
+`pdftotext` or `pdfinfo`, use the same-named command in `@BUNDLE@/bin/`. The bundled `node`
 already puts that folder first on PATH for every helper it starts. To run
 another command that needs those tools, prefix it with
 `PATH="@BUNDLE@/bin:$PATH"`. Never tell the user to install Homebrew, Node,

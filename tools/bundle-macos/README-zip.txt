@@ -31,8 +31,9 @@ Branding (Harness Brand): name the brand in the request. Installed brands:
   /true-source-brand <Google Slides or Docs URL>
       restyle an existing deck or Doc as a new branded copy, keeping the content
       (/broadcom-brand and /tanzu-brand work the same way)
+  /broadcom-brand Format paper.docx as a technical white paper
   /tanzu-brand Put brief.docx into the solution-brief template
-      a Google Doc or .docx into a brand document template
+      a Google Doc, .docx or .md file into a brand document template
       (solution-brief, white-paper-tech, white-paper-tech-photo)
   /harness-brand Audit deck.pptx against the TrueSource brand
       check a finished PowerPoint deck against the brand

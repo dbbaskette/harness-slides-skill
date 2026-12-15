@@ -427,6 +427,16 @@ hb_current="$hb_shared/current"
 config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
 hb_pointer="$config_home/harness-brand/data"
 brands_dir="$dest/brands"
+# Whether Harness Brand finds the bundle's tools the way a brand shortcut starts it: its own Python, and a PATH without
+# them. Prints each tool it does not find (tools of the person's own count as found).
+brand_tools() {
+  env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$hb_current/rebrand/.venv/bin/python3" -B -c '
+import sys, shutil
+sys.path.insert(0, sys.argv[1])
+import brand, render
+lost = [n for n in ("gcloud", "pdftoppm", "pdftotext") if not shutil.which(n)]
+if lost: sys.exit(", ".join(lost))' "$hb_current/rebrand/scripts"
+}
 record_dir="$parent/.Harness Slides Bundle.record"
 state_file="$record_dir/install-state"
 # A copy of a Harness Brand that was installed before the bundle, put back on uninstall.
@@ -502,6 +512,7 @@ EOF
   diag_run gcloud env CLOUDSDK_CONFIG="$gcfg" "$bin/gcloud" version || bad="$bad gcloud"
   diag_run pdftoppm "$bin/pdftoppm" -v || bad="$bad pdftoppm"
   diag_run pdfinfo "$bin/pdfinfo" -v || bad="$bad pdfinfo"
+  diag_run pdftotext "$bin/pdftotext" -v || bad="$bad pdftotext"
   printf '  Poppler fonts.conf: %s\n' "$([ -f "$dest/vendor/poppler/etc/fonts/fonts.conf" ] && echo present || echo MISSING)"
   diag_run harness-slides "$bin/harness-slides" version || bad="$bad harness-slides"
   if [ -n "$bad" ]; then diag_sum "Tools that do not run:$bad"; diag_problem "Bundled tools that do not run:$bad"; else diag_sum "Bundled tools: all run"; fi
@@ -572,6 +583,10 @@ console.log(deps.join(", "));' ) || bad="$bad node-imports"
     diag_run "Harness Brand venv" "$hb_current/rebrand/.venv/bin/python3" -B -c 'import sys, pptx, docx, lxml, PIL; print(sys.version.split()[0], "python-pptx", pptx.__version__, "Pillow", PIL.__version__)' || bad="$bad venv-imports"
   else
     printf '  Harness Brand venv: missing (%s)\n' "$hb_current/rebrand/.venv"; bad="$bad venv-missing"
+  fi
+  if [ -x "$hb_current/rebrand/.venv/bin/python3" ]; then
+    if out="$(brand_tools 2>&1)"; then printf '  brand shortcuts find gcloud, pdftoppm and pdftotext\n'
+    else printf '  brand shortcuts do not find the bundled tools: %s\n' "$out"; diag_problem "Brand shortcuts do not find the bundled tools (run ./install.sh again)"; fi
   fi
   case "$bad" in *imports*|*venv*) diag_problem "Imports that fail:$(printf '%s' "$bad" | tr ' ' '\n' | grep -E 'imports|venv' | tr '\n' ' ')" ;; esac
   cd / || true
@@ -1278,6 +1293,7 @@ check python3 "$bin/python3" --version
 check gcloud "$bin/gcloud" --version
 check pdftoppm "$bin/pdftoppm" -v
 check pdfinfo "$bin/pdfinfo" -v
+check pdftotext "$bin/pdftotext" -v
 check harness-slides "$bin/harness-slides" version
 
 step "Harness Slides doctor"
@@ -1399,6 +1415,8 @@ for (const name of names) if (crypto.createHash("sha256").update(fs.readFileSync
     else say "  FAILED: $claude_skills/$name is not linked to Harness Brand."; return 1; fi
   done
   if ! "$bin/node" "$hb_current/scripts/harness-brand.mjs" brands 2>&1 | sed 's/^/  /'; then say "  FAILED: Harness Brand does not list the brands."; return 1; fi
+  if line="$(brand_tools 2>&1)"; then say "  ok  brand shortcuts find gcloud, pdftoppm and pdftotext"
+  else say "  FAILED: brand shortcuts do not find the bundled tools: $line"; return 1; fi
 }
 if [ "$with_brands" = 1 ]; then
   step "Installing Harness Brand and the company brands"
@@ -1502,8 +1520,9 @@ Branding (Harness Brand): name the brand in the request. Installed brands:
       ($shortcut_list work the same way)
 EOF
   if [ -n "$templates" ]; then cat <<EOF
+  /broadcom-brand Format paper.docx as a technical white paper
   /tanzu-brand Put brief.docx into the solution-brief template
-      a Google Doc or .docx into a brand document template ($templates)
+      a Google Doc, .docx or .md file into a brand document template ($templates)
 EOF
   fi
   cat <<EOF
