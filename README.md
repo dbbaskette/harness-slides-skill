@@ -53,7 +53,9 @@ example in ./example-work and open its preview studio.”
 
 1. **Approve the story.** Open the draft to review wording and order across
    the deck. Jump to a slide by title, toggle **Speaker notes**, or select
-   **Findings only** to focus on slides that need attention.
+   **Findings only** to focus on slides that need attention. Use **Add feedback**
+   under each slide. **Download feedback** includes hidden slides, too.
+   Send the JSON file to your agent or another reviewer. Send approval separately.
 2. **Choose the look.** Pick from rendered sample slides, or use your established
    template and style.
 3. **Build and review.** The agent builds editable slides, inspects the rendered
@@ -63,6 +65,14 @@ example in ./example-work and open its preview studio.”
 
 You can ask for an autonomous build. You never need to write JSON or run the
 internal helpers.
+
+### Work through feedback
+
+Open the same draft HTML and choose **Import feedback**. You can combine files
+from several reviewers. Expand a slide’s feedback to respond, resolve or reopen
+each comment. Use the open count to filter the deck. Download again to keep your
+work before closing the page. All comments stay local. A file from another
+revision needs its original draft.
 
 ## Choose your format and style
 
@@ -96,15 +106,28 @@ the slide appears above the editing controls.
 
 | To do this | In Studio |
 | --- | --- |
-| Find a slide | Pick its title from the list or use the previous and next arrows. |
+| Find a slide | Press **/** or open **All slides** to search titles, content and speaker notes. Select a thumbnail or press **Esc** to return. |
+| Step through the deck | Use **Page Up**, **Page Down**, the arrows or the title list. |
 | Select a hard-to-click object | Open **All objects** and choose the line, shape, or text from the list. |
-| Make a change | Edit the text or adjust position and size where available. Composed decks support text edits here. |
-| Keep or discard an edit | Press **Cmd+S** or **Ctrl+S** to save a new version. **Discard** resets the unsaved fields. |
+| Make a change | Type to preview changes. In scene projects, drag a selected object or enter its size and position. Compositions reflow on save. |
+| Rehearse | Edit **Speaker notes** and check the estimated speaking time. **All slides** shows coverage and jumps to the first slide missing notes. Content-preserving redesigns keep the original words. |
+| Edit data | Select a table or chart and tab between cells. Change values, series names, category labels, units or the chart source. Edit linked Sheets charts in Sheets. |
+| Undo or redo | Use the toolbar arrows, **Cmd/Ctrl+Z** or **Cmd/Ctrl+Shift+Z**. Undo takes you back to the affected object. |
+| Save a set of changes | Edit several slides, then use **Cmd/Ctrl+S** to save one version. **Discard** clears the entire pending set. |
+| Compare a PowerPoint | Choose **Compare** to build and render the saved version locally. The live draft stays editable beside it. On phones the two views stack. |
 | Bring back an earlier draft | Choose it in **Version history** and select **Restore as new version**. Later versions stay available. |
+| Get a PowerPoint draft | Choose **Build PowerPoint** and then **Download draft**. Studio checks the file against the saved build. Google workspaces build a plan for your agent to apply. |
+
+![Studio comparing edited chart data with the saved PowerPoint render](docs/assets/studio-compare.png)
+
+Comparison needs LibreOffice and Poppler. It creates no review or acceptance
+record. The editor keeps the same table dimensions and chart structure.
+Use the source to add rows, change category sets or introduce new series.
 
 If a save fails, your edits stay in the form. If another editor changed the
-draft, copy any unsaved text before reloading. After building, check layout
-and charts in PowerPoint or Google Slides before sharing.
+draft, copy any unsaved text before reloading. Studio approximates text layout
+and bar, line and pie charts. Large or incompatible chart series show the data
+instead. Check the native render before sharing.
 
 ## Add images
 
@@ -148,11 +171,18 @@ See [versions and updates](docs/releases.md) for compatibility details.
 
 ## For developers
 
-The CLI loads modules by command and reads version history concurrently.
+Studio loads slide markup on demand. Search covers the whole deck, including
+slides whose thumbnails have yet to load. The CLI loads modules by command
+and reads version history concurrently.
 In a local test with 50 saved versions, median workspace status time fell
 from 25.5 ms to 4.0 ms compared with 1.7.0 (11 runs after warmup, macOS,
 Node.js 22.23.1). Loading only the guidance needed for the current step
 reduced estimated startup instructions from 1,627 to 932 tokens.
+
+The [context report](docs/context-usage.md) estimates 7,344 tokens for the
+full composed-deck guidance and contracts, down from 10,600 in 1.7.1. It
+measures instructions and sample helper output. Deck content, conversation
+and actual model usage vary.
 
 See [development setup and checks](docs/development.md),
 [verification and known limits](docs/verification.md), and

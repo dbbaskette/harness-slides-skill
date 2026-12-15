@@ -1,37 +1,56 @@
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { loadWorkspace, saveScene, restoreVersion, buildWorkspace, loadedWorkspaceStatus } from './workspace.mjs';
-import { renderSceneHtml, codeSpans, withCodeTicks } from './scene.mjs';
-import { regularInside } from './common.mjs';
-import {isCompositionProject,loadCompositionProject,loadedCompositionStatus,editCompositionProject,restoreCompositionProject,buildCompositionProject,editableCompositionObjects} from './composition-project.mjs';
+import { loadWorkspace, workspacePowerPoint, saveScene, restoreVersion, buildWorkspace, loadedWorkspaceStatus } from './workspace.mjs';
+import { renderSceneHtml, sceneRenderer, codeSpans, withCodeTicks } from './scene.mjs';
+import {batch,applySceneEdits,dataFields} from './studio-edits.mjs';
+import {comparisonRenderer} from './studio-render.mjs';
+import {chartRenderer} from './chart-preview.mjs';
+import { escape, hash, regularInside } from './common.mjs';
+import {isCompositionProject,compositionPowerPoint,loadCompositionProject,loadedCompositionStatus,editCompositionProject,restoreCompositionProject,buildCompositionProject,editableCompositionObjects} from './composition-project.mjs';
 
 // The editor and its sandboxed preview come from the same verified version.
 // Keep the full scene on the existing /state route for API clients.
-function editorView(scene, preview) {
+function editorView({scene, composition}, preview, renderer) {
+  // Compiling appends source provenance to the rendered notes. Edit only the
+  // original notes or every recompile would duplicate that provenance.
+  const notes = new Map((composition ?? scene).slides.map(s => [s.id, s.notes ?? '']));
   const slides=scene.slides.map(({id,title,elements})=>({
-    id,title,elements:elements.map(e=>({
-      id:e.id,type:e.type,role:e.role,text:withCodeTicks(e),alt:e.alt,
+    id,title,notes:notes.get(id) ?? '',elements:elements.map(e=>({
+      id:e.id,type:e.type,role:e.role,data:dataFields(e),chartType:e.chartType,text:withCodeTicks(e),alt:e.alt,label:e.type === 'chart' ? e.title || e.series[0].name : undefined,
       x:e.x,y:e.y,width:e.width,height:e.height
     }))
   }));
   return {
     scene:{title:scene.title,mode:scene.mode,canvas:scene.canvas,slides},
-    preview:renderSceneHtml(scene,{lazyImages:true}).replace('</html>',preview+'</html>')
+    preview:renderer.html([scene.slides[0]]).replace('</html>',()=>preview+'</html>')
   };
+}
+
+// Thumbnail requests share the verified inventory instead of rereading every
+// version and every asset per image. Check the bytes we actually send.
+async function assetInventory(w) {
+  if (!w.compiled) return {base:w.root,assets:new Map(Object.entries(w.manifest.assets ?? {}))};
+  const report = JSON.parse(await readFile(await regularInside(w.compiled,'compose-report.json')));
+  return {base:w.compiled,assets:new Map((report.inputs.assets ?? []).map(a=>[a.path,a.sha256]))};
 }
 
 export async function startStudio({root,port=0}) {
   const composition=await isCompositionProject(root);
+  const powerPoint = composition ? compositionPowerPoint : workspacePowerPoint;
   const load=composition?loadCompositionProject:loadWorkspace;
   const status=composition?loadedCompositionStatus:loadedWorkspaceStatus;
   const restore=composition?restoreCompositionProject:restoreVersion;
   const build=expectedDigest=>composition?buildCompositionProject(root,expectedDigest):buildWorkspace({root,expectedDigest});
   const [shell,preview]=await Promise.all(['studio.html','studio-preview.html'].map(name=>readFile(new URL(name,import.meta.url),'utf8')));
+  const previewScript = preview.replace('/*CODE_SPANS*/', () => codeSpans.toString())
+    .replace('/*CHART*/', () => 'const chartPreview = (' + chartRenderer.toString() + ')(' + escape.toString() + ');');
+  const render = comparisonRenderer();
+  let snapshot;
   await load(root);
   const token=randomBytes(24).toString('hex'),prefix=`/${token}`;
   const server=createServer(async(req,res)=>{
-    const send=(status,body,type='application/json')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; frame-src 'self'; connect-src 'self'"});res.end(type==='application/json'?JSON.stringify(body):body);};
+    const send=(status,body,type='application/json')=>{res.writeHead(status,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; frame-src 'self'; connect-src 'self'"});res.end(type==='application/json'?JSON.stringify(body):body);};
     try {
       if(!['127.0.0.1','::ffff:127.0.0.1','::1'].includes(req.socket.remoteAddress))return send(403,{error:'Loopback only'});
       if(req.headers.host!==`127.0.0.1:${server.address().port}`)return send(403,{error:'Invalid host'});
@@ -41,23 +60,42 @@ export async function startStudio({root,port=0}) {
       if(req.method==='GET'&&['','/'].includes(path))return send(200,shell.replace('WORKSPACE_BASE',prefix+'/'),'text/html; charset=utf-8');
       if(req.method==='GET'&&path==='/state'){
         const w=await load(root),editor=url.searchParams.has('editor');
+        if (editor) snapshot = {current:w.current,scene:w.scene,renderer:sceneRenderer(w.scene,{lazyImages:true}),...await assetInventory(w)};
         return send(200,{
-          ...(editor?editorView(w.scene,preview):{scene:w.scene}),
+          ...(editor?editorView(w,previewScript,snapshot.renderer):{scene:w.scene}),
           current:w.current,versions:editor?w.versions.map(({id,note})=>({id,note})):w.versions,
           kind:composition?'composition':'scene',editable:composition?editableCompositionObjects(w.composition):null,
           format:w.manifest.format??'pptx',status:await status(w)
         });
       }
-      if(req.method==='GET'&&path==='/status')return send(200,await status(await load(root)));
-      if(composition&&req.method==='GET'&&/^\/assets\/[\w.-]+$/.test(path)){
-        const w=await load(root),report=JSON.parse(await readFile(await regularInside(w.compiled,'compose-report.json'),'utf8')),name=path.slice(1);
-        if(!report.inputs.assets.some(a=>a.path===name))return send(404,{error:'Unknown image'});
-        return send(200,await readFile(await regularInside(w.compiled,name)),name.endsWith('.svg')?'image/svg+xml':name.endsWith('.png')?'image/png':'image/jpeg');
+      if (req.method === 'GET' && path === '/slides') {
+        // Immutable editor snapshot. A newer editor can invalidate this cache but
+        // must never substitute its slides into a different draft.
+        if (!snapshot || url.searchParams.get('version') !== snapshot.current.id ||
+            url.searchParams.get('digest') !== snapshot.current.sceneDigest) return send(409,{error:'The draft changed. Reload before loading more slides.'});
+        const indices = url.searchParams.get('pages')?.split(',').map(Number);
+        if (!indices?.length || indices.length > 24 || indices.some(i=>!Number.isInteger(i) || !snapshot.scene.slides[i])) throw new Error('Unknown slide');
+        return send(200,{pages:indices.map(i=>[i,snapshot.renderer.section(snapshot.scene.slides[i])])});
       }
-      if(req.method==='GET'&&/^\/inputs\/images\/[a-f0-9]{64}\.(png|jpg|jpeg|svg)$/.test(path)) {
-        const w=await loadWorkspace(root),name=path.slice(1);
-        if(!w.manifest.assets?.[name])return send(404,{error:'Unknown image'});
-        return send(200,await readFile(await regularInside(root,name)),path.endsWith('.svg')?'image/svg+xml':path.endsWith('.png')?'image/png':'image/jpeg');
+      if (req.method === 'GET' && path === '/download') {
+        const w = await load(root);
+        const {current, scene} = w;
+        if (url.searchParams.get('version') !== current.id || url.searchParams.get('digest') !== current.sceneDigest) {
+          return send(409, {error:'The draft changed. Reload before downloading.'});
+        }
+        const bytes = await powerPoint(w);
+        const name = scene.title.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 72) || 'slides';
+        res.setHeader('Content-Disposition', 'attachment; filename="' + name + '-' + current.id.replace(/[^a-zA-Z0-9_-]/g, '') + '-draft.pptx"');
+        return send(200, bytes, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+      }
+      if(req.method==='GET'&&path==='/status')return send(200,await status(await load(root)));
+      if (req.method === 'GET' && /^\/(assets|inputs\/images)\/[\w.-]+\.(png|jpe?g|svg)$/.test(path)) {
+        const {base,assets} = snapshot ?? await assetInventory(await load(root));
+        const name = path.slice(1);
+        if (!assets.has(name)) return send(404,{error:'Unknown image'});
+        const bytes = await readFile(await regularInside(base,name));
+        if (hash(bytes) !== assets.get(name)) throw new Error('Workspace image changed. Rebuild from the original input.');
+        return send(200,bytes,name.endsWith('.svg')?'image/svg+xml':name.endsWith('.png')?'image/png':'image/jpeg');
       }
       if(req.method==='GET'&&path==='/preview'){
         return send(200,renderSceneHtml((await load(root)).scene),'text/html; charset=utf-8');
@@ -73,21 +111,23 @@ export async function startStudio({root,port=0}) {
         chunks.push(chunk);
       }
       const data=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');
-      if(path==='/edit') {
-        if(composition)return send(200,await editCompositionProject({...data,root}));
-        const {scene}=await loadWorkspace(root);
-        let e;
-        for(const slide of scene.slides){
-          e=slide.elements.find(item=>item.id===data.id);
-          if(e)break;
-        }
-        if(!e)throw new Error('Unknown object');
-        if(!data.fields||Object.keys(data.fields).some(k=>!['text','x','y','width','height'].includes(k)))throw new Error('Edit text and geometry only');
-        // Edited words take code spans in backticks, as an author writes them. Words sent back as they were shown are
-        // left alone, so a scene's own literal backticks survive a geometry save. A title takes no code span.
-        const {text,...geometry}=data.fields;Object.assign(e,geometry);
-        if(text!==undefined&&text!==withCodeTicks(e)){const words=codeSpans(text);if(words.code.length&&e.role==='title')throw new Error('A title is a plain-English claim: name the setting in words, and show the field, command or file name as a code span in the slide body');e.text=words.text;if(words.code.length)e.code=words.code;else delete e.code;}
-        return send(200,await saveScene({root,scene,expectedDigest:data.expectedDigest,note:`Edited ${e.id}`}));
+      if (path === '/compare') {
+        const w = await load(root);
+        if (data.version !== w.current.id || data.expectedDigest !== w.current.sceneDigest) throw new Error('Draft changed. Reload before comparing.');
+        const index = w.scene.slides.findIndex(s=>s.id===data.slide);
+        if (index < 0) throw new Error('Unknown slide');
+        const bytes = await powerPoint(w);
+        const image = await render(bytes,index+1,w.scene.slides.length);
+        const latest = await load(root);
+        if (latest.current.id !== w.current.id || latest.current.sceneDigest !== w.current.sceneDigest) throw new Error('Draft changed during rendering. Reload before comparing.');
+        return send(200,image,'image/png');
+      }
+      if (path === '/edit') {
+        if (composition) return send(200,await editCompositionProject({...data,root}));
+        const {scene} = await loadWorkspace(root), edits = batch(data);
+        applySceneEdits(scene,edits);
+        const note = edits.length === 1 ? 'Edited ' + edits[0].id : 'Edited ' + edits.length + ' items';
+        return send(200,await saveScene({root,scene,expectedDigest:data.expectedDigest,note}));
       }
       if(path==='/restore')return send(200,await restore({...data,root}));
       if(path==='/build')return send(200,await build(data.expectedDigest));

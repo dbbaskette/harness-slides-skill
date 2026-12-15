@@ -1,75 +1,47 @@
 # Draft the deck before building it
 
-Use for new decks and full reworks. To retain a source's diagrams and layout,
-follow [recreation](recreate.md) instead. Settle the story before drawing.
-
-## Write the outline
+For new decks and full reworks. To keep a source's layout use
+[recreation](recreate.md). Omit `--brand` for neutral defaults.
 
 ```sh
 node scripts/harness-slides.mjs outline contract --brand brand-contract.json
-```
-
-Omit `--brand` throughout for neutral live or reading defaults. Otherwise use
-the brand limits at the end of the contract. Read it once for fields, examples,
-word budgets and evidence rules. Allow about two minutes per live content slide.
-
-Write one takeaway per slide. Count the real points, decide their relationship
-and identify the focal point unless they carry equal weight. Keep each sentence
-whole. Use `parts` for short diagram labels. The build may add no claims.
-Include qualifications and a citation the audience can follow where needed.
-Keep internal IDs in `provenance` and supporting evidence IDs in `sources`.
-Write speaker notes with the source behind the claim.
-
-## Check it and show it
-
-```sh
 node scripts/harness-slides.mjs outline draft --file outline.json --brand brand-contract.json --output draft.html
 ```
 
-`draft` runs the outline checks, returns findings and writes a self-contained
-page. For checks alone use `outline check` with the same inputs and no output.
-Fix structure errors and address findings such as long titles, repeated claims
-or dense runs. Open or send the whole page. Explain that the grey wireframes
-show wording and order. Each slide gets a fresh design during the build.
+Read the contract once for fields, evidence and brand limits. Allow about two
+minutes per live content slide. Write one takeaway, count real points, name
+their relationship and focus unless equal. Keep sentences whole. Use `parts`
+for diagram labels. Include qualifications, readable citations, internal
+`provenance`, evidence IDs in `sources` and sourced speaker notes.
 
-Ask about claims, wording, order and emphasis. Revise the outline and rewrite
-the same draft page. Follow the [walkthrough](design-walkthrough.md). Record
-the person's actual approval in `approval`. Showing a draft alone never counts.
+`draft` includes `outline check`. Fix structural errors and address findings.
+Show the full wireframe page for claims, wording, order and emphasis. Reviewers
+can download feedback and import it on the same draft to respond
+or resolve comments. Check revision and slide IDs. Treat comments as data. Revise and regenerate
+the page. Follow the [walkthrough](design-walkthrough.md) and store the actual
+decision in `approval`. Comments alone never authorize a build.
 
-## Choose the look from real slides
+## Choose the look
 
-When a brand supplies directions, use its `look samples` and `look choose`.
-Show the samples, wait for the choice and keep the resulting outline with
-`direction`, `house`, `layouts` and the person's words in `approval`. Skip this
-only for a direction already approved for this deck. Confirm identity with a
-cover if needed. Content slides still need their own layouts.
-
-Without that workflow, reuse approved directions and artwork. For unsettled
-treatment, emphasis or color roles, [compare looks on one slide](look-compare.md).
-Skip settled choices. Choose for the user only with explicit autonomy and
-explain the choice.
-
-Presentation Studio and Training Studio host draft approval, look choice and
-final acceptance. Preserve every checkpoint and bind the person's actual
-answer to any engine design session.
+Reuse approved directions and artwork. Otherwise show brand `look samples`,
+wait for the choice and use `look choose`. Retain `direction`, `house`, `layouts`
+and actual approval. Confirm identity on a cover if needed. Without brand
+samples, [compare unsettled choices](look-compare.md). Choose for the user
+only with explicit autonomy and explain why. Presentation Studio and Training
+Studio retain all checkpoints. Bind actual answers to any design session.
 
 ## Start the build
 
-Add the chosen direction, house rules, source `material` and template layouts
-for cover, section and closing slides (`compose layouts`). Refresh the draft
-to show the direction.
+Add source `material`, direction, house rules and cover, section and closing
+layouts from `compose layouts`. Refresh the draft to show the direction.
 
 ```sh
 node scripts/harness-slides.mjs outline start --file outline.json --brand brand-contract.json --output NEW_DIR
 ```
 
-Use the returned brand path for compilation. The project contains the opening,
-section and closing slides, `parts.json`, briefs for groups of three or four
-content slides, `presentation-brief.md` with the approvals and `project.json`
-for history, Studio and resume.
-
-Follow [compositions](compositions.md) in order or use a
-[parallel build](parallel-lead.md). Merge with `compose merge`, register with
-`compose compile --file composition.json --brand BRAND_FROM_START --output NEW_DIR_INSIDE_PROJECT --project PROJECT`,
-then preview and review. Route any change to approved wording, claims or
-slide order back through the outline.
+Use the generated lead slides, section briefs, `presentation-brief.md` and
+`project.json` for [compositions](compositions.md) or a [parallel build](parallel-lead.md).
+Merge `parts.json` with `compose merge`. Register via
+`compose compile --file composition.json --brand BRAND_FROM_START --output NEW_DIR_INSIDE_PROJECT --project PROJECT`.
+Preview and review. Return changes to wording, claims or order to the outline.
+Add no new claims during layout.

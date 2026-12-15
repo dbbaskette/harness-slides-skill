@@ -14,14 +14,14 @@ representative guidance-start response. Bootstrap activation is shown separately
 | Installed bootstrap | 261 |
 | Bootstrap + current guidance entry | 932 |
 | Scoped PPTX edit + final review | 3,227 |
-| New PPTX deck from native template + review | 6,816 |
-| Draft stage only: outline + contract | 3,166 |
-| New composed deck: draft, then build | 10,600 |
-| Parallel build, lead | 9,608 |
-| Parallel build, each worker | 7,545 |
-| Recreate a source: intake, build + review | 9,448 |
-| New PPTX scene + contract + review | 6,184 |
-| Content-led PPTX + selected component + review | 8,021 |
+| New PPTX deck from native template + review | 6,486 |
+| Draft stage only: outline + contract | 2,606 |
+| New composed deck: draft, then build | 7,344 |
+| Parallel build, lead | 6,926 |
+| Parallel build, each worker | 5,233 |
+| Recreate a source: intake, build + review | 7,096 |
+| New PPTX scene + contract + review | 5,854 |
+| Content-led PPTX + selected component + review | 7,691 |
 | Font screening + structured critique + review | 3,192 |
 | Optional image guidance + download result | 2,322 |
 

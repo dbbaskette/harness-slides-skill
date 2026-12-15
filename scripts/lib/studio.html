@@ -6,19 +6,46 @@
 <base href="WORKSPACE_BASE">
 <title>Harness Slides Studio</title>
 <style>
-:root{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#18233e;--ink:#18233e;--muted:#55647c;--line:#d9dfea;--accent:#5140c6;--tint:#f0efff}
+:root{font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#18233e;--ink:#18233e;--muted:#55647c;--line:#d9dfea;--accent:#5141ce;--tint:#f0efff}
 *{box-sizing:border-box}
 body,h1,h2,p{margin:0}
 body{display:grid;height:100vh;height:100dvh;grid-template-rows:auto minmax(0,1fr)}
 header,nav,.row,.object,footer{display:flex;align-items:center;gap:12px}
-header{padding:14px 24px;border-bottom:1px solid var(--line)}
+header{padding:13px 22px;background:#192441;color:white}
+header svg{flex:none}
+header svg rect{fill:#a49aff}
+header svg path{fill:#192441}
+header #build{background:#bfb8ff;color:#191740}
+header #build:hover:enabled{background:#e2dfff;color:#21166a}
+header #build.download{background:#a9ecd9;color:#153a38}
 h1,h2,#selection{font-size:17px;line-height:1.3;letter-spacing:-.025em;font-weight:650}
 h1,button,#version,footer strong{white-space:nowrap}
-#deck{border-left:1px solid var(--line);padding-left:18px;margin-left:6px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
-#version{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+#deck{color:#e3e9fd;border-left:1px solid #56617d;padding-left:18px;margin-left:6px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#version{margin-left:auto;color:#d0d7ec;font-variant-numeric:tabular-nums}
 main{display:grid;grid-template-columns:minmax(0,1fr) 332px;min-height:0}
-.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;padding:20px 24px;background:#eef1f8}
-nav{max-width:100%;min-width:0;gap:6px}
+.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;padding:14px 18px;background:radial-gradient(#cfd6e980 .85px, transparent 1px) 0 0 / 16px 16px,#eef1f8}
+nav{max-width:100%;min-width:0;gap:6px;padding:5px 6px;background:white;border:1px solid var(--line);border-radius:10px}
+nav svg{vertical-align:middle;margin:-2px 5px 0 0}
+#browse{background:#f2f1ff;color:#4534ae;border-color:transparent}
+#browse[aria-pressed=true]{background:var(--accent);color:white}
+#search{flex:1}
+[hidden]{display:none!important}
+#switcher{padding:12px 18px 0;display:flex;gap:14px;border-bottom:1px solid var(--line)}
+#switcher button{flex:1;padding:10px 0 12px;border:0;border-radius:0;border-bottom:3px solid transparent;color:var(--muted)}
+#switcher button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+#switcher button:disabled{opacity:1}
+#notes-tab.has-notes:after{display:inline-block;content:"";background:#497e74;border-radius:50%;width:7px;height:7px;vertical-align:middle;margin-left:6px}
+#warning{color:#974208}
+#message:empty{display:none}
+#reload{display:block;margin:10px auto}
+#overview-help h2 + p{margin-bottom:16px}
+#missing{white-space:normal}
+.object:hover{color:var(--accent)}
+#history-title{font-size:16px;margin:0 0 10px}
+#text.notes{min-height:200px}
+#keys{margin-left:auto;white-space:nowrap}
+kbd{background:white;border:1px solid #c8d0df;padding:1px 5px;border-radius:4px}
+@media (max-width:1100px){#keys{display:none}}
 nav select{flex:1;background:transparent;border-color:transparent;font-weight:600;text-overflow:ellipsis}
 nav select:hover{background:white}
 #count{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted);padding:0 8px}
@@ -28,7 +55,7 @@ footer strong{color:var(--ink);display:flex;align-items:center;gap:7px}
 footer strong:before{content:"";background:#ce7616;width:8px;height:8px;border-radius:50%}
 aside{overflow:auto;border-left:1px solid var(--line);min-width:0;display:flex;flex-direction:column}
 .panel{padding:22px}
-.panel:first-child{flex:1}
+#inspector{flex:1}
 .panel+.panel{border-top:1px solid var(--line)}
 .note,#message{font-size:13px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
 #message{white-space:pre-wrap;margin:0}
@@ -55,7 +82,6 @@ button.primary:hover:enabled{background:#392ba6;color:white}
 #geometry:not([hidden]){display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
 #geometry label{margin-bottom:0}
 #geometry input{margin-top:5px;font-weight:400;font-size:14px}
-.row[hidden]{display:none}
 .row{margin-top:16px;gap:8px}
 #save{flex:1}
 #restore{margin-top:10px;width:100%}
@@ -77,43 +103,105 @@ button.primary:hover:enabled{background:#392ba6;color:white}
   input,textarea,select,#history{font-size:16px}
   button,#previous,#next{min-height:44px}
   nav select{font-size:14px}
+  nav{gap:2px;padding:3px}
+  #browse{padding-inline:10px}
+  #browse span{display:none}
+  nav svg{margin:0}
+  #count{padding:0 4px;font-size:12px}
+  #search{padding:6px}
+  #preview.overview{height:55vh}
+  #text.notes{min-height:130px}
   footer{font-size:12px}
   #objects{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));column-gap:16px}
   .object{min-width:0}
   #build{padding-inline:10px}
 }
+.tools{display:flex;gap:4px;align-items:center}
+.tools button{background:#273657;border-color:#4e5b7b;color:white}
+.tools button[aria-pressed=true]{background:#e9e6ff;color:#322287}
+#undo,#redo{font:22px/1 system-ui;padding:4px 8px}
+#changes{position:sticky;top:0;z-index:1;background:white}
+#actions{margin:0;padding:12px 20px 0}
+#dirty{padding:0 22px;font-size:12px}
+#proof{position:relative;min-height:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr)}
+#proof.split{grid-template-columns:repeat(2,minmax(0,1fr))}
+#proof.split:before{content:"Live draft";position:absolute;top:4px;left:25%;transform:translateX(-50%);font-size:12px;color:var(--accent);font-weight:bold}
+#native{display:flex;justify-content:center;align-items:center;position:relative;border-left:1px solid #bec7df;padding:18px 14px}
+#native-label{position:absolute;top:4px;font-size:12px;color:#5141ce}
+#native-image{max-width:100%;max-height:100%;box-shadow:0 4px 20px #17233f24}
+#render-status{overflow-wrap:anywhere}
+#grid>div{overflow:auto;max-height:310px}
+#grid table{border-spacing:3px;min-width:100%;font-size:13px}
+#grid td{min-width:94px}
+#grid input{border-radius:4px;padding:7px}
+#grid tr:first-child input{background:#f1f0ff;font-weight:600}
+#findings button{width:100%;white-space:normal;margin-top:6px;text-align:left;font-size:13px}
+@media(max-width:900px){
+  .tools{order:3}
+  #deck{display:none}
+  #version{margin-right:auto}
+  #proof.split{grid-template-columns:minmax(0,1fr);padding-top:10px}
+  #proof.split:before{left:50%}
+  #native{border-left:none;border-top:1px solid #bec7df;padding:26px 14px 12px}
+  #native-image{max-height:40vh}
+  #changes{padding-bottom:6px}
+}
 </style>
 </head>
 <body>
 <header>
-  <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 11v15h21" fill="none" stroke="#897ce7" stroke-width="3" stroke-linejoin="round"/><rect x="7" y="5" width="24" height="17" rx="3" fill="#5140c6"/><path d="M12 11h14M12 16h8" stroke="white" stroke-width="2"/></svg>
+  <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M3 11v15h21" fill="none" stroke="#897ce7" stroke-width="3" stroke-linejoin="round"/><rect x="7" y="5" width="24" height="17" rx="3" fill="#5141ce"/><path d="M12 11h14M12 16h8" stroke="white" stroke-width="2"/></svg>
   <h1>Harness Slides</h1>
   <span id="deck"></span><span id="version"></span>
+  <div class="tools"><button id="undo" aria-label="Undo" title="Undo (Ctrl or Cmd + Z)" disabled>↶</button><button id="redo" aria-label="Redo" title="Redo (Ctrl or Cmd + Shift + Z)" disabled>↷</button>
+  <button id="compare" title="Compare with a local render of the saved PowerPoint" hidden>Compare</button></div>
   <button class="primary" id="build" disabled>Build draft</button>
 </header>
 <main>
   <div class="stage">
     <nav aria-label="Slides">
+      <button id="browse" aria-label="Find slides" aria-pressed="false" title="Find slides (/)"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="2" y="2" width="6" height="6" rx="1"/><rect x="12" y="2" width="6" height="6" rx="1"/><rect x="2" y="12" width="6" height="6" rx="1"/><rect x="12" y="12" width="6" height="6" rx="1"/></svg><span>All slides</span></button>
+      <input id="search" type="search" placeholder="Find slide text or speaker notes" aria-label="Search slides and notes" hidden>
       <select id="slides" aria-label="Jump to slide"></select>
       <span id="count" aria-live="polite"></span>
       <button id="previous" aria-label="Previous slide" disabled>‹</button>
       <button id="next" aria-label="Next slide" disabled>›</button>
     </nav>
-    <iframe id="preview" title="Slide preview" sandbox="allow-scripts"></iframe>
-    <footer><strong>Draft preview</strong>Check layout and charts in the native render before sharing.</footer>
+    <div id="proof"><iframe id="preview" title="Slide preview" sandbox="allow-scripts"></iframe>
+      <div id="native" hidden><strong id="native-label"></strong><p id="render-status" role="status"></p><img id="native-image" hidden></div>
+    </div>
+    <footer><strong>Draft preview</strong>Check the native render before sharing.<span id="keys"><kbd>/</kbd> Find slides</span></footer>
   </div>
   <aside aria-label="Slide editor">
+    <div id="switcher" role="group" aria-label="Inspector">
+      <button id="objects-tab" aria-pressed="true">Objects</button>
+      <button id="notes-tab" aria-pressed="false">Speaker notes</button>
+    </div>
     <div id="message" role="status"></div>
-    <div class="panel">
+    <button id="reload" hidden>Reload draft</button>
+    <div id="changes">
+        <div class="row" id="actions"><button id="save" form="editor" class="primary" disabled>Save new version</button><button id="reset" type="button" disabled>Discard</button></div>
+        <p class="note" id="dirty" hidden>Unsaved changes</p>
+    </div>
+    <div class="panel" id="overview-help" hidden>
+      <h2>Find a slide</h2>
+      <p class="note">Search across titles, text and speaker notes. Pick a slide to edit it or press Esc to return.</p>
+      <h2>Speaker notes</h2>
+      <p class="note" id="coverage"></p>
+      <button id="missing" hidden>Go to first slide without notes</button>
+    </div>
+    <div class="panel" id="inspector">
       <div id="chooser">
-        <h2>Slide objects</h2>
-        <p class="note">Select an object here or on the slide to edit it.</p>
+        <h2 id="list-title">Slide objects</h2>
+        <p class="note" id="hint">Select an object on the slide or in this list.</p>
         <div id="objects"></div>
       </div>
       <form id="editor" hidden>
         <button id="back" type="button">‹ All objects</button>
         <p id="selection" aria-live="polite"></p>
-        <div id="words"><label for="text">Text</label><textarea id="text" rows="4" required></textarea></div>
+        <div id="words"><label for="text" id="field-label">Text</label><textarea id="text" rows="4" required></textarea></div>
+        <div id="grid" hidden></div>
+        <p id="warning" class="note" role="status"></p>
         <p id="geometry-note" class="note"></p>
         <div id="geometry">
           <label>X (points)<input required id="x" type="number" step="any" min="0"></label>
@@ -121,15 +209,13 @@ button.primary:hover:enabled{background:#392ba6;color:white}
           <label>Width (points)<input required id="width" type="number" step="any" min="0"></label>
           <label>Height (points)<input required id="height" type="number" step="any" min="0"></label>
         </div>
-        <div class="row" id="actions"><button id="save" class="primary" disabled>Save new version</button><button id="reset" type="button" disabled>Discard</button></div>
-        <p class="note" id="dirty" hidden>Unsaved changes</p>
       </form>
     </div>
     <div class="panel">
-      <h2><label for="history" style="font:inherit;margin:0 0 12px">Version history</label></h2>
+      <h2><label for="history" id="history-title">Version history</label></h2>
       <select id="history"></select>
       <button id="restore" disabled>Restore as new version</button>
-      <p class="note" id="status"></p>
+      <p class="note" id="status"></p><div id="findings"></div>
     </div>
   </aside>
 </main>
@@ -137,14 +223,20 @@ button.primary:hover:enabled{background:#392ba6;color:white}
 const $ = id => document.getElementById(id);
 const frame = $('preview'), geometry = ['x','y','width','height'];
 const versionLabel = id => 'Version ' + Number(id.slice(1));
-let state, index = 0, selected, busy = false, built = false;
+let state, index = 0, selected, busy = false, built = false, overview = false, comparing = false;
 const slide = () => state.scene.slides[index];
 const composition = () => state.kind === 'composition';
-const textEditable = e => composition() ? state.editable.includes(e.id) : state.scene.mode !== 'redesign' && !!e.text;
-const dirty = () => !!selected && (
-  textEditable(selected) && $('text').value !== selected.text ||
-  !composition() && geometry.some(key => $(key).valueAsNumber !== selected[key])
-);
+const notes = () => selected?.type === 'notes';
+const textEditable = e => state.scene.mode !== 'redesign' && (e.type === 'notes' ||
+  (composition() ? state.editable.includes(e.id) && !e.data : !!e.text));
+const dataEditable = e => e.data && state.scene.mode !== 'redesign' && (!composition() || state.editable.includes(e.id));
+const movable = () => !composition() && !notes();
+const pending = new Map(), undo = [], redo = [];
+let group;
+const dirty = () => pending.size > 0;
+const edited = e => pending.get(e.id)?.fields ?? {};
+const post = data => frame.contentWindow.postMessage(data, '*');
+const wordCount = text => text.trim().split(/\s+/).filter(Boolean).length;
 function show(message, error = false) {
   $('message').textContent = message;
   $('message').classList.toggle('error', error);
@@ -153,38 +245,52 @@ function show(message, error = false) {
     if (error) $('message').scrollIntoView({block:'nearest'});
   }
 }
-async function call(path, data) {
+async function call(path, data, binary = false) {
   let response;
   try {
-    response = await fetch(path, data && {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
+    response = await fetch(path, data && {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
   } catch {
     throw new Error('Studio is offline. Ask your agent to reopen it.');
   }
+  if (binary && response.ok) return response;
   const result = await response.json().catch(() => { throw new Error('Unexpected Studio response. Reopen the workspace.'); });
   if (!response.ok) throw new Error(result.error);
   return result;
 }
 function controls() {
-  const pending = dirty(), locked = busy || !state;
-  $('dirty').hidden = !pending;
-  $('save').disabled = $('reset').disabled = locked || !pending;
-  $('build').disabled = locked || pending || built;
-  $('restore').disabled = locked || pending || $('history').value === state.current.id;
-  $('history').disabled = locked || pending || state.versions.length < 2;
-  $('slides').disabled = locked;
+  const changed = dirty(), locked = busy || !state;
+  $('dirty').textContent = pending.size + (pending.size === 1 ? ' unsaved item' : ' unsaved items');
+  $('dirty').hidden = !changed;
+  $('actions').hidden = !changed && (!selected || (!movable() && !textEditable(selected) && !dataEditable(selected)));
+  $('save').disabled = $('reset').disabled = locked || !changed;
+  $('undo').disabled = locked || !undo.length;
+  $('redo').disabled = locked || !redo.length;
+  $('build').disabled = locked || changed || built && state.format !== 'pptx';
+  $('restore').disabled = locked || changed || $('history').value === state.current.id;
+  $('history').disabled = locked || changed || state.versions.length < 2;
+  $('slides').disabled = $('browse').disabled = $('search').disabled = locked;
   $('previous').disabled = locked || index === 0;
   $('next').disabled = locked || index === state.scene.slides.length - 1;
   $('text').disabled = locked || !selected || !textEditable(selected);
-  for (const key of geometry) $(key).disabled = locked || !selected || composition();
-  $('back').disabled = locked;
-  $('objects').inert = locked;
+  for (const key of geometry) $(key).disabled = locked || !selected || !movable();
+  $('back').disabled = $('notes-tab').disabled = $('objects-tab').disabled = locked;
+  $('objects').inert = $('grid').inert = locked;
+  $('reload').disabled = busy || changed;
+  $('compare').hidden = !state || state.format !== 'pptx' || overview;
+  $('compare').disabled = locked;
+  $('compare').textContent = comparing ? 'Close comparison' : 'Compare';
+  $('compare').setAttribute('aria-pressed',String(comparing));
+  if (state) $('native-label').textContent = 'LibreOffice · ' + versionLabel(state.current.id) + (changed ? ' · Before edits' : '');
 }
 async function request(action) {
   if (busy) return;
   busy = true;
   controls();
   try { await action(); }
-  catch (error) { show(error.message, true); }
+  catch (error) {
+    $('reload').hidden = false;
+    show(error.message, true);
+  }
   finally { busy = false; controls(); }
 }
 function kind(e) {
@@ -192,35 +298,114 @@ function kind(e) {
   if (e.role === 'body') return 'Body text';
   return e.type[0].toUpperCase() + e.type.slice(1);
 }
+const words = e => edited(e).text ?? e.text;
+const script = s => edited(s).notes ?? s.notes;
+const title = s => {
+  const heading = s.elements.find(e => kind(e) === 'Title');
+  return (heading && words(heading)) || s.title;
+};
+const label = (e,i) => words(e) || e.alt || e.label || kind(e) + ' ' + (i+1);
+function indexSlide(i) {
+  const s = state.scene.slides[i];
+  $('slides').options[i].textContent = (i+1) + '. ' + title(s);
+  const text = [title(s),script(s)];
+  s.elements.forEach((e,n)=>{
+    const data = edited(e).data ?? e.data;
+    text.push(label(e,n),data?.source,data?.units);
+    if (data?.rows) for (const row of data.rows) text.push(row.join(' '));
+    if (data?.series) {
+      text.push(data.categories.join(' '));
+      for (const series of data.series) text.push(series.name,series.values.join(' '));
+    }
+  });
+  s.search = text.join('\n').toLowerCase();
+}
 function highlight() {
-  frame.contentWindow.postMessage({index, select:selected?.id}, '*');
+  if (overview) {
+    const query = $('search').value.trim().toLowerCase(), matches = [];
+    state.scene.slides.forEach((s,i)=>{if (s.search.includes(query)) matches.push(i);});
+    $('count').textContent = matches.length + ' of ' + state.scene.slides.length;
+    post({index,matches,titles:!query ? state.scene.slides.map(title) : undefined});
+  } else post({index,select:selected?.id,movable:movable()});
+}
+function dataEditor(e) {
+  const grid = $('grid');
+  grid.replaceChildren();
+  grid.hidden = !dataEditable(e);
+  if (grid.hidden) return;
+  const data = structuredClone(edited(e).data ?? e.data);
+  const input = (value,name,write,numeric=false) => {
+    const el = document.createElement('input');
+    el.setAttribute('aria-label',name);
+    if (numeric) { el.type = 'number'; el.step = 'any'; el.required = true; }
+    el.value = value ?? '';
+    el.title = name + ' · ' + el.value;
+    el.oninput = () => {
+      el.title = name + ' · ' + el.value;
+      write(numeric ? Number.isFinite(el.valueAsNumber) ? el.valueAsNumber : null : el.value);
+      change({data:structuredClone(data)},el);
+    };
+    return el;
+  };
+  const table = document.createElement('table');
+  table.setAttribute('aria-label',data.rows ? 'Table cells' : 'Chart data');
+  const row = cells => {
+    const tr = table.insertRow();
+    for (const cell of cells) tr.insertCell().append(cell);
+  };
+  if (data.rows) {
+    data.rows.forEach((values,i)=>row(values.map((value,j)=>input(value,'Row '+(i+1)+', column '+(j+1),v=>values[j]=v))));
+  } else {
+    row(['Category',...data.series.map((s,j)=>input(s.name,'Series '+(j+1),v=>s.name=v))]);
+    data.categories.forEach((name,i)=>row([input(name,'Category '+(i+1),v=>data.categories[i]=v),
+      ...data.series.map((s,j)=>input(s.values[i],'Value '+(i+1)+', series '+(j+1),v=>s.values[i]=v,true))]));
+  }
+  const wrap = document.createElement('div');
+  wrap.append(table);
+  grid.append(wrap);
+  for (const [key,name] of [['units','Axis units'],['source','Chart source']]) {
+    if (!Object.hasOwn(data,key)) continue;
+    const field = document.createElement('label');
+    field.append(name,input(data[key],name,v=>data[key]=v));
+    grid.append(field);
+  }
+}
+function notesInfo() {
+  const count = wordCount($('text').value);
+  $('geometry-note').textContent = state.scene.mode === 'redesign' ? 'This redesign preserves the original notes.' :
+    count + (count === 1 ? ' word' : ' words') + (count ? ' · About ' + Math.ceil(count / 130 * 60) + ' seconds at 130 words per minute' : '');
 }
 function select(e) {
   selected = e;
+  group = null;
+  $('warning').textContent = '';
   $('chooser').hidden = !!e;
   $('editor').hidden = !e;
-  $('actions').hidden = !!e && composition() && !textEditable(e);
+  $('notes-tab').setAttribute('aria-pressed', String(notes()));
+  $('objects-tab').setAttribute('aria-pressed', String(!notes()));
+  $('notes-tab').classList.toggle('has-notes', !!script(slide()).trim());
   if (e) {
-    $('selection').textContent = 'Slide ' + (index + 1) + ' · ' + kind(e);
-    $('words').hidden = !textEditable(e);
-    $('text').value = e.text;
-    $('geometry').hidden = composition();
-    for (const key of geometry) $(key).value = e[key];
-    $('geometry-note').textContent = composition()
-      ? textEditable(e) ? 'The layout adjusts when you save the text.' : 'This object follows the source layout. Ask your agent to change it.'
-      : state.scene.mode === 'redesign' ? 'This redesign preserves all wording.' : '';
+    const fields = edited(e);
+    $('selection').textContent = 'Slide ' + (index+1) + ' · ' + (notes() ? 'Speaker notes' : kind(e));
+    $('words').hidden = !notes() && !textEditable(e);
+    $('field-label').textContent = notes() ? 'Presenter script' : 'Text';
+    $('text').classList.toggle('notes', notes());
+    $('text').required = !notes();
+    $('text').value = notes() ? script(slide()) : words(e) ?? '';
+    $('geometry').hidden = !movable();
+    for (const key of geometry) $(key).value = (Object.hasOwn(fields,key) ? fields[key] : e[key]) ?? '';
+    dataEditor(e);
+    $('geometry-note').textContent = state.scene.mode === 'redesign' ? 'This redesign preserves all wording and data.' :
+      ['table','chart'].includes(e.type) && !e.data ? 'Edit linked charts at the source. Mixed category sets require a source edit.' :
+      composition() ? textEditable(e) || dataEditable(e) ? 'The layout adjusts when you save.' : 'This object follows the source layout. Ask your agent to change it.' :
+      'Drag the selected object on the slide or enter values below.';
+    if (notes()) notesInfo();
   }
-  controls();
   highlight();
-}
-function canLeave() {
-  if (busy || !state) return false;
-  if (!dirty()) return true;
-  show('Save or discard your changes before switching.', true);
-  return false;
+  controls();
 }
 function choose(e) {
-  if (e === selected || !canLeave()) return;
+  if (e === selected || busy || !state) return;
   show('');
   select(e);
   document.querySelector('aside').scrollTop = 0;
@@ -229,53 +414,187 @@ function choose(e) {
     (field || $('back')).focus();
   } else $('objects').querySelector('button')?.focus({preventScroll:true});
 }
-function navigate(to, keep) {
+const noteEntry = () => ({id:slide().id,type:'notes',text:slide().notes});
+function navigate(to, keep, asNotes = notes()) {
+  const previous = index;
   index = to;
   $('slides').selectedIndex = index;
   $('count').textContent = (index + 1) + ' of ' + state.scene.slides.length;
   const icons = {text:'T',shape:'▢',line:'↗',table:'⊞',chart:'▥',image:'▧'};
+  $('list-title').textContent = 'Slide ' + (index+1) + ' objects';
   $('objects').replaceChildren(...slide().elements.map((e, i) => {
     const button = document.createElement('button');
     button.className = 'object';
-    const icon = document.createElement('span'), label = document.createElement('span');
+    const icon = document.createElement('span'), name = document.createElement('span');
     icon.textContent = icons[e.type];
     icon.setAttribute('aria-hidden','true');
-    label.textContent = e.text || e.alt || kind(e) + ' ' + (i + 1);
-    button.title = kind(e) + ' · ' + label.textContent;
-    button.append(icon, label);
+    name.textContent = label(e,i);
+    button.title = kind(e) + ' · ' + name.textContent;
+    button.append(icon,name);
     button.onclick = () => choose(e);
     return button;
   }));
-  select(slide().elements.find(e => e.id === keep));
+  select(asNotes ? noteEntry() : slide().elements.find(e=>e.id===keep));
+  if (comparing && previous !== index) renderComparison();
+}
+function patch(id,i,fields) {
+  if (fields) pending.set(id,{id,index:i,fields});
+  else pending.delete(id);
+  const s = state.scene.slides[i];
+  if (s.id !== id) {
+    const data = fields?.data;
+    const invalid = data?.series?.some(row=>row.values.some(v=>!Number.isFinite(v)));
+    post({patch:{id,index:i,fields:invalid ? {...fields,data:undefined} : fields}});
+    if (i === index) {
+      const n = s.elements.findIndex(e=>e.id===id);
+      $('objects').children[n].lastChild.textContent = label(s.elements[n],n);
+    }
+  }
+  indexSlide(i);
+}
+function change(delta,control) {
+  const {id} = selected;
+  const before = pending.get(id)?.fields, fields = {...before,...delta};
+  for (const key of Object.keys(delta)) {
+    const original = key === 'notes' ? slide().notes : selected[key];
+    if (key === 'data' ? JSON.stringify(fields.data) === JSON.stringify(original) : fields[key] === original) delete fields[key];
+  }
+  const after = Object.keys(fields).length ? fields : undefined;
+  if (group !== control || !undo.length) {
+    undo.push({id,index,before,after});
+    if (undo.length > 150) undo.shift();
+  } else undo.at(-1).after = after;
+  group = control;
+  redo.length = 0;
+  patch(id,index,after);
+  if (notes()) notesInfo();
+  controls();
+}
+function step(back) {
+  const from = back ? undo : redo;
+  if (!from.length || busy) return;
+  const item = from.pop();
+  (back ? redo : undo).push(item);
+  if (overview) layout(false);
+  patch(item.id,item.index,back ? item.before : item.after);
+  navigate(item.index,item.id,state.scene.slides[item.index].id===item.id);
+  show('');
+}
+function discard() {
+  if (pending.size > 1 && !confirm('Discard all ' + pending.size + ' unsaved items?')) return;
+  for (const {id,index:i} of pending.values()) patch(id,i);
+  undo.length = redo.length = 0;
+  if (overview) layout(false);
+  navigate(index,selected?.id);
+  show('');
+}
+function layout(browse) {
+  overview = browse;
+  $('browse').setAttribute('aria-pressed',String(browse));
+  $('browse').setAttribute('aria-label',browse ? 'Close slide overview' : 'Find slides');
+  $('browse').querySelector('span').textContent = browse ? 'Close' : 'All slides';
+  $('search').hidden = !browse;
+  $('search').value = '';
+  $('slides').hidden = $('previous').hidden = $('next').hidden = browse;
+  frame.classList.toggle('overview',browse);
+  $('inspector').hidden = $('switcher').hidden = browse;
+  $('overview-help').hidden = !browse;
+  if (browse) {
+    closeComparison();
+    const counts = state.scene.slides.map(s=>wordCount(script(s)));
+    const missing = counts.indexOf(0), total = counts.reduce((a,b)=>a+b,0);
+    $('coverage').textContent = counts.filter(Boolean).length + ' of ' + counts.length + ' slides have notes.' +
+      (total ? ' About ' + (total < 130 ? Math.ceil(total / 130 * 60) + ' sec' : Math.round(total / 130) + ' min') + ' at 130 words per minute.' : '');
+    $('missing').hidden = missing < 0 || state.scene.mode === 'redesign';
+    $('missing').onclick = () => {
+      if (busy) return;
+      jump(missing);
+      if (!notes()) choose(noteEntry());
+      else $('text').focus();
+    };
+  }
+  controls();
 }
 function jump(to) {
-  if (!state || to < 0 || to >= state.scene.slides.length) return;
-  if (!canLeave()) { $('slides').selectedIndex = index; return; }
+  if (busy || !state || to < 0 || to >= state.scene.slides.length) return;
   show('');
+  if (overview) layout(false);
   navigate(to);
+}
+function toggleOverview() {
+  if (busy || !state) return;
+  show('');
+  layout(!overview);
+  if (overview) { highlight(); $('search').focus(); }
+  else { navigate(index,selected?.id); $('browse').focus(); }
+}
+function syncBuild(status) {
+  built = !!status.build;
+  const pptx = state.format === 'pptx';
+  $('build').classList.toggle('download', built && pptx);
+  $('build').textContent = built ? pptx ? 'Download draft' : 'Google plan built' : pptx ? 'Build PowerPoint' : 'Build Google plan';
+  $('status').textContent = [status.status === 'draft' ? '' : status.status, status.next].filter(Boolean).join(' · ');
+  $('findings').replaceChildren(...(status.findings || []).map(f=>{
+    const i = state.scene.slides.findIndex(s=>s.id===f.slide);
+    const label = document.createElement(i<0?'p':'button');
+    label.textContent = (i<0 ? 'Deck' : 'Slide '+(i+1)) + ' · ' + (f.note || f.detail || f.code);
+    if (i>=0) label.onclick = ()=>jump(i);
+    return label;
+  }));
 }
 async function load() {
   const previous = state && slide().id;
-  const {preview, ...next} = await call('state?editor');
+  const {preview,...next} = await call('state?editor');
+  closeComparison();
+  pending.clear();
+  undo.length = redo.length = 0;
   state = next;
+  $('reload').hidden = true;
+  layout(false);
   $('deck').textContent = state.scene.title;
   document.title = state.scene.title + ' · Harness Slides';
   $('version').textContent = versionLabel(state.current.id);
   $('history').replaceChildren(...state.versions.slice().reverse().map(v => new Option(versionLabel(v.id) + ' · ' + v.note, v.id)));
-  $('slides').replaceChildren(...state.scene.slides.map((s,i) => new Option((i + 1) + '. ' + (s.elements.find(e => kind(e) === 'Title')?.text || s.title), s.id)));
-  frame.style.setProperty('--ratio', state.scene.canvas.height / state.scene.canvas.width);
+  $('slides').replaceChildren(...state.scene.slides.map(s=>new Option('',s.id)));
+  state.scene.slides.forEach((_,i)=>indexSlide(i));
+  frame.style.setProperty('--ratio',state.scene.canvas.height/state.scene.canvas.width);
   frame.srcdoc = preview;
-  navigate(Math.max(0,state.scene.slides.findIndex(s => s.id === previous)), selected?.id);
-  const status = state.status;
-  built = !!status.build;
-  $('build').textContent = built ? 'Draft built' : state.format === 'pptx' ? 'Build PowerPoint' : 'Build Google plan';
-  $('status').textContent = [status.status === 'draft' ? '' : status.status, status.next,
-    ...(status.findings || []).map(f => (f.slide || 'Slide') + ' · ' + (f.note || f.detail || f.code))].filter(Boolean).join(' · ');
+  navigate(Math.max(0,state.scene.slides.findIndex(s=>s.id===previous)),selected?.id);
+  syncBuild(state.status);
+}
+async function pages(indices) {
+  const snapshot = state;
+  try {
+    while (indices.length && snapshot === state) {
+      const params = new URLSearchParams({version:state.current.id,digest:state.current.sceneDigest,pages:indices.splice(0,24).join(',')});
+      const result = await call('slides?' + params);
+      if (snapshot === state) post(result);
+    }
+  } catch (error) {
+    if (snapshot === state) { $('reload').hidden = false; show(error.message,true); }
+  }
 }
 addEventListener('message', event => {
   if (event.source !== frame.contentWindow || !state) return;
-  if (event.data?.ready) return highlight();
-  const e = slide().elements.find(e => e.id === event.data?.object);
+  const data = event.data;
+  if (data?.ready) {
+    post({init:state.scene.slides.map(title)});
+    for (const item of pending.values()) post({patch:item});
+    highlight();
+    return;
+  }
+  if (Array.isArray(data?.pages)) return pages(data.pages);
+  if (data?.shortcut) return shortcut(data.shortcut);
+  if (overview && Number.isInteger(data?.jump)) return jump(data.jump);
+  if (overview || busy) return;
+  if (data?.dragStart) group = null;
+  if (selected && data?.move === selected.id && movable()) {
+    $('x').value = data.x;
+    $('y').value = data.y;
+    return change({x:data.x,y:data.y},frame);
+  }
+  if (selected && data?.id === selected.id) $('warning').textContent = data.overflow ? 'Text may be clipped. Check the native render.' : '';
+  const e = slide().elements.find(e => e.id === data?.object);
   if (e) choose(e);
 });
 addEventListener('beforeunload', event => {
@@ -284,28 +603,97 @@ addEventListener('beforeunload', event => {
 $('previous').onclick = () => jump(index - 1);
 $('next').onclick = () => jump(index + 1);
 $('slides').onchange = event => jump(event.target.selectedIndex);
-$('back').onclick = () => choose();
+$('browse').onclick = toggleOverview;
+$('search').oninput = highlight;
+$('objects-tab').onclick = $('back').onclick = () => choose();
+$('notes-tab').onclick = () => { if (!notes()) choose(noteEntry()); };
+$('reload').onclick = () => request(async()=>{ await load(); show('Reloaded the latest saved version.'); });
 $('history').onchange = controls;
-$('editor').oninput = controls;
-$('reset').onclick = () => { select(selected); show(''); };
-addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-    event.preventDefault();
+$('text').oninput = event => change({[notes()?'notes':'text']:event.target.value},event.target);
+for (const key of geometry) $(key).oninput = event => change({[key]:event.target.valueAsNumber},event.target);
+$('editor').onfocusout = () => { group = null; };
+$('reset').onclick = discard;
+$('undo').onclick = ()=>step(true);
+$('redo').onclick = ()=>step(false);
+function shortcut(key) {
+  if (!state || busy) return;
+  if (key === 's') {
     if (!$('save').disabled) $('editor').requestSubmit();
-  }
+  } else if (key === 'undo' || key === 'redo') step(key==='undo');
+  else if (key === 'escape' && overview) toggleOverview();
+  else if (key === '/') { if (overview) $('search').focus(); else toggleOverview(); }
+  else if (!overview && (key === 'pageup' || key === 'pagedown')) jump(index + (key === 'pageup' ? -1 : 1));
+  else if (key === 'escape' && selected) choose();
+}
+addEventListener('keydown', event => {
+  let key = event.key.toLowerCase();
+  if (event.metaKey || event.ctrlKey) {
+    if (key === 'z' || key === 'y') key = event.shiftKey || key === 'y' ? 'redo' : 'undo';
+    else if (key !== 's') return;
+  } else if (key !== 'escape' && (event.target.matches('textarea,input,select') || !['pageup','pagedown','/'].includes(key))) return;
+  event.preventDefault();
+  shortcut(key);
 });
 $('editor').onsubmit = event => {
   event.preventDefault();
   if (!dirty()) return;
   request(async () => {
-    const fields = {};
-    if (textEditable(selected)) fields.text = $('text').value;
-    if (!composition()) for (const key of geometry) fields[key] = $(key).valueAsNumber;
-    const saved = await call('edit', {id:selected.id,fields,expectedDigest:state.current.sceneDigest});
+    const edits = [...pending.values()].map(({id,fields})=>({id,fields}));
+    const saved = await call('edit',{edits,expectedDigest:state.current.sceneDigest});
     await load();
     show(saved.unchanged ? 'No changes to save.' : 'Saved as ' + versionLabel(saved.id).toLowerCase() + '.');
   });
 };
+let renderId = 0;
+function clearImage() {
+  const image = $('native-image');
+  if (image.src) URL.revokeObjectURL(image.src);
+  image.removeAttribute('src');
+  image.hidden = true;
+}
+function closeComparison() {
+  ++renderId;
+  comparing = false;
+  clearImage();
+  $('native').hidden = true;
+  $('proof').classList.remove('split');
+}
+async function renderComparison() {
+  const requestId = ++renderId;
+  clearImage();
+  $('render-status').textContent = 'Rendering slide ' + (index+1) + '…';
+  try {
+    const {id,sceneDigest} = state.current;
+    const response = await call('compare',{version:id,expectedDigest:sceneDigest,slide:slide().id},true);
+    const blob = await response.blob();
+    if (requestId !== renderId) return;
+    $('native-image').src = URL.createObjectURL(blob);
+    $('native-image').alt = 'Saved slide ' + (index+1) + ' rendered by LibreOffice';
+    $('native-image').hidden = false;
+    $('render-status').textContent = '';
+  } catch (error) {
+    if (requestId === renderId) $('render-status').textContent = error.message;
+  }
+}
+async function buildDraft() {
+  const {id,sceneDigest} = state.current;
+  show('Building ' + versionLabel(id).toLowerCase() + '…');
+  await call('build',{expectedDigest:sceneDigest});
+  const status = await call('status');
+  if (status.version !== id || status.sceneDigest !== sceneDigest) throw new Error('The draft changed while building. Reload to continue.');
+  syncBuild(status);
+  show(built ? state.format === 'pptx' ? 'PowerPoint is ready to download for review.' : 'Google plan built. Ask your agent to apply and review it.' : status.next);
+}
+$('compare').onclick = ()=>request(async()=>{
+  if (comparing) return closeComparison();
+  if (!built) await buildDraft();
+  if (!built) return;
+  show('');
+  comparing = true;
+  $('native').hidden = false;
+  $('proof').classList.add('split');
+  renderComparison();
+});
 $('restore').onclick = () => request(async () => {
   const id = $('history').value;
   const restored = await call('restore', {id,expectedDigest:state.current.sceneDigest});
@@ -313,12 +701,18 @@ $('restore').onclick = () => request(async () => {
   show(restored.unchanged ? 'This version already matches your draft.' : 'Restored ' + versionLabel(id).toLowerCase() + ' as ' + versionLabel(restored.id).toLowerCase() + '.');
 });
 $('build').onclick = () => request(async () => {
-  show('Building ' + versionLabel(state.current.id).toLowerCase() + '…');
-  const result = await call('build', {expectedDigest:state.current.sceneDigest});
-  built = true;
-  $('build').textContent = 'Draft built';
-  $('status').textContent = 'Render and review this version before sharing.';
-  show('Built an unreviewed draft.\n' + result.build);
+  const {id,sceneDigest} = state.current;
+  if (built) {
+    const response = await call('download?' + new URLSearchParams({version:id,digest:sceneDigest}), null, true);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = response.headers.get('Content-Disposition').match(/filename="([^"]+)"/)[1];
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    show('Downloaded a draft. Review it in PowerPoint before sharing.');
+    return;
+  }
+  await buildDraft();
 });
 request(load);
 </script>
