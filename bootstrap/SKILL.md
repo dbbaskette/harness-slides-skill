@@ -1,12 +1,14 @@
 ---
 name: harness-slides
-description: Create, redesign, edit or review editable Google Slides or PowerPoint decks from briefs, documents, PDFs, posters or existing decks. For a named company brand, start with harness-brand if installed.
+description: Create editable Google Slides or PowerPoint decks from Markdown blueprints (.md), outlines, briefs, documents, PDFs or posters. Redesign, edit or review existing decks. For a named company brand, start with harness-brand if installed.
 ---
 
 # Harness Slides
 
-Run the installed helper for new work. For a new deck in a named brand, use the
-`harness-brand` skill's `guidance start` instead.
+A Markdown blueprint is enough to create a new deck, including a branded
+one. No existing deck is required. For new branded decks, use the
+`harness-brand` skill's `guidance start --skill slides` and continue to
+drafting. For other new work, run the installed helper.
 
 ```sh
 node "<installed-skill>/scripts/sync-guidance.mjs" start --project "<content-project>"

@@ -1,6 +1,6 @@
 ---
 name: harness-slides
-description: Create, redesign, edit or review editable Google Slides or PowerPoint decks from briefs, documents, PDFs, posters or existing decks. For a named company brand, start with harness-brand if installed.
+description: Create editable Google Slides or PowerPoint decks from Markdown blueprints (.md), outlines, briefs, documents, PDFs or posters. Redesign, edit or review existing decks. For a named company brand, start with harness-brand if installed.
 ---
 
 # Harness Slides (macOS bundle)
@@ -35,7 +35,11 @@ it, render previews through Google with `--renderer google`.
 
 ## Start or continue
 
-Guidance ships with this install; it is never fetched from GitHub. For new work, run:
+A Markdown blueprint is enough to create a new deck, including a branded
+one. No existing deck is required. For new branded decks, start under
+[Branded decks](#branded-decks) and continue to drafting.
+
+Guidance ships with this install and runs offline. For other new work, run
 
 ```sh
 "@BUNDLE@/bin/node" "@BUNDLE@/runtime/scripts/sync-guidance.mjs" start --from-dir "@BUNDLE@/runtime/bundled-guidance" --project "<content-project>"

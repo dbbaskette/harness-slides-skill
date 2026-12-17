@@ -4,6 +4,12 @@ Ask only for missing decisions that materially affect the work; reuse supplied
 answers and any prior authorization. Bundle concise questions rather than run a
 long interview. Inspect an existing deck before asking about facts it reveals.
 
+For a new deck, accept a Markdown blueprint, required sections or raw source
+documents plus a goal. A named brand sets the look. Go to [drafting](draft.md)
+without requesting a deck. Offer source-only versus additional research if
+factual gaps matter. Honor the user's chosen scope and available research tools.
+Do not install another skill or contact external services as a side effect of intake.
+
 For an existing presentation, offer these editing freedoms:
 
 - **Brand only:** apply the selected brand's approved fonts, colors and identity;
@@ -36,8 +42,3 @@ references and deadline. Ask about accessibility/localization needs when relevan
 Do not require every field or invent an audience from a product name. For a
 recreation, settle the slide count against the source's own pages or numbered
 sections, and whether smaller type is acceptable on a dense page.
-
-For a new deck, accept a content file with required sections or raw source
-documents plus a goal. Offer source-only versus additional research if factual
-gaps matter. Honor the user's chosen scope and available research tools; do not
-install another skill or contact external services as a side effect of intake.

@@ -55,6 +55,14 @@ every slide before handing it back.
 - **Codex:** replace `/harness-slides` with `$harness-slides`.
 - **Cursor:** start with “Use the harness-slides skill” instead.
 
+**Already have a Markdown blueprint?** Start directly from the file. You
+don't need an existing deck, even if you want a company brand.
+
+```text
+/harness-slides Create a new TrueSource-branded Google Slides deck from
+blueprint.md. Keep the slide order, titles and speaker notes.
+```
+
 No brief yet? Ask: “Use the harness-slides skill to build the bundled PowerPoint
 example in ./example-work and open its preview studio.”
 

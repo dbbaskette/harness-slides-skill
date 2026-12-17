@@ -1,6 +1,6 @@
 ---
 name: harness-slides
-description: Create, redesign, edit or review editable Google Slides or PowerPoint decks from briefs, documents, PDFs, posters or existing decks. For a named company brand, start with harness-brand if installed.
+description: Create editable Google Slides or PowerPoint decks from Markdown blueprints (.md), outlines, briefs, documents, PDFs or posters. Redesign, edit or review existing decks. For a named company brand, start with harness-brand if installed.
 ---
 
 # Harness Slides
@@ -19,8 +19,13 @@ neutral defaults.
 
 ## Load only the current step
 
-Use compact inspections, selected records and `--help COMMAND`. For existing
-decks, confirm scope and slides via [intake](references/intake.md). Work on a copy.
+A request to turn Markdown (`.md`) into slides starts a **new deck**, even
+when the user names a brand. Read the blueprint and [draft](references/draft.md)
+from it. Do not ask for an existing PowerPoint or Google Slides deck.
+
+For changes to an existing deck, confirm scope and slides via
+[intake](references/intake.md) and work on a copy. Use compact inspections,
+selected records and `--help COMMAND`.
 
 | Task | Guidance |
 | --- | --- |
@@ -31,7 +36,7 @@ decks, confirm scope and slides via [intake](references/intake.md). Work on a co
 | Creative build | [Design](references/design.md) and [compositions](references/compositions.md). For 10+ content slides consider [parallel build](references/parallel-lead.md) after approval |
 | Beyond compositions | [Authoring](references/authoring.md) and only the chosen method |
 | Polish or scoped patch | [Editing](references/editing.md). Export Google decks first |
-| Brand only | `harness-brand` rebranding. Import a local .pptx to Google first, with permission |
+| Rebrand an existing deck | `harness-brand` rebranding. Import a local .pptx to Google first, with permission |
 | Review only | [Review a deck](references/review-only.md) |
 | Google access, export, import or preview | [Drive only](references/google-slides.md). On access failure request sign-in again and stop |
 | Write a brand adapter or inspect templates | [Brand add-ons](references/brand-addons.md) or [templates](references/templates.md) |
@@ -43,7 +48,7 @@ decks, confirm scope and slides via [intake](references/intake.md). Work on a co
 
 - For creative work get actual approval of concrete proposals before building.
   Show native renders for revisions afterward. Honor explicit autonomy or
-  checkpoint waivers. Studio runners retain their checkpoints.
+  checkpoint waivers. Retain any checkpoints required by the caller.
 - Preserve content, structure, notes, links and protected artwork within scope.
   Keep text, shapes, tables, diagram relationships and chart data editable.
   Never flatten slides or silently drop objects. Stop on stale state.

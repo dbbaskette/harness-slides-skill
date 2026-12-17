@@ -10,20 +10,20 @@ representative guidance-start response. Bootstrap activation is shown separately
 
 | Reading path | Tokens |
 | --- | ---: |
-| Discovery metadata | 49 |
-| Installed bootstrap | 269 |
-| Bootstrap + current guidance entry | 1,010 |
-| Scoped PPTX edit + final review | 3,240 |
-| New PPTX deck from native template + review | 6,457 |
-| Draft stage only: outline + contract | 2,703 |
-| New composed deck: draft, then build | 7,379 |
-| Parallel build, lead | 6,871 |
-| Parallel build, each worker | 5,168 |
-| Recreate a source: intake, build + review | 7,094 |
-| New PPTX scene + contract + review | 5,848 |
-| Content-led PPTX + selected component + review | 7,562 |
-| Font screening + structured critique + review | 3,180 |
-| Optional image guidance + download result | 2,400 |
+| Discovery metadata | 57 |
+| Installed bootstrap | 306 |
+| Bootstrap + current guidance entry | 1,117 |
+| Scoped PPTX edit + final review | 3,347 |
+| New PPTX deck from native template + review | 6,564 |
+| Draft stage only: outline + contract | 2,909 |
+| New composed deck: draft, then build | 7,585 |
+| Parallel build, lead | 6,978 |
+| Parallel build, each worker | 5,205 |
+| Recreate a source: intake, build + review | 7,221 |
+| New PPTX scene + contract + review | 5,955 |
+| Content-led PPTX + selected component + review | 7,669 |
+| Font screening + structured critique + review | 3,287 |
+| Optional image guidance + download result | 2,507 |
 
 Intake, workspace, brand integration and image guidance load only when needed. Native-template
 authoring skips the scene contract; scene routes include its actual helper output.
