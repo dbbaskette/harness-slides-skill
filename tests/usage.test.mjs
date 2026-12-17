@@ -78,3 +78,14 @@ test('installed CLI contract supports stage, record and report with no host log'
   const report=await cli('report','--slides','2');
   assert.equal(report.perSlide,6);assert.equal(report.coverage,'partial');
 });
+
+test('an unfinished line is counted only when complete and the earlier stage remains flagged',async t=>{
+  const {run,stage,file}=await fixture(t),row=claude('delayed');
+  await stage('build');
+  await appendFile(file,claude('done')+row.slice(0,21));
+  await stage('review');
+  await appendFile(file,row.slice(21));
+  const result=await run('report');
+  assert.equal(result.tokens.total,58);assert.equal(result.coverage,'partial');
+  assert.deepEqual(result.byStage.map(s=>s.unmeasuredIntervals),[1,0]);
+});

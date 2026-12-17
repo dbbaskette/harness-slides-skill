@@ -85,7 +85,7 @@ async function checkpoint(state,env){
     if(result.bytesRead!==bytes.length)return 'gap';
     const end=bytes.lastIndexOf(10)+1;
     state.cursor.offset=old.offset+end;
-    let status=end===size?source.provider:'gap';
+    let status=end===bytes.length?source.provider:'gap';
     for(const line of bytes.toString('utf8',0,end).split('\n')){
       if(!line.trim())continue;
       try{
