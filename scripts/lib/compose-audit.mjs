@@ -49,7 +49,7 @@ export function splitPoints(outline,deck,{severity='warn'}={}) {
 // A lone token such as g5 or O2 is part of a real name ("AWS g5 instance guide"), so an ID counts only after one of
 // those words, in a list of IDs, or as the whole line. URLs are citations and are left out.
 const id='(?:[gf]\\d{1,3}|O\\d{1,2})';
-const internal=[new RegExp(`\\b(?:findings?|objectives?|blueprint|research)\\b[\\s:#]*${id}\\b`,'i'),new RegExp(`\\b${id}(?:\\s*[,/–-]\\s*${id})+\\b`),new RegExp(`^${id}(?:[\\s,;/–-]+${id})*$`),/^[a-z0-9]+(?:[-_][a-z0-9]+)*:(?!\/\/)\S/,/\b(?:dossier|intake|session|outline)\s+(?:item\s+)?\d/i];
+const internal=[/\b(?:blueprint|outline|[\w.-]+\.md)\s*[,#:–—-]?\s*slides?\s*#?\d+\b/i,new RegExp(`\\b(?:findings?|objectives?|blueprint|research)\\b[\\s:#]*${id}\\b`,'i'),new RegExp(`\\b${id}(?:\\s*[,/–-]\\s*${id})+\\b`),new RegExp(`^${id}(?:[\\s,;/–-]+${id})*$`),/^[a-z0-9]+(?:[-_][a-z0-9]+)*:(?!\/\/)\S/,/\b(?:dossier|intake|session|outline)\s+(?:item\s+)?\d/i];
 export const internalSource=text=>typeof text==='string'&&internal.some(pattern=>pattern.test(text.replace(/https?:\/\/\S+/g,'').trim()));
 
 // Drawing faked with characters: ASCII arrows (-->, - - >, ==>, <--), box-drawing characters, +---+ frames, and text

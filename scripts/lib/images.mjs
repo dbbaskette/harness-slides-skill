@@ -269,6 +269,17 @@ async function apiImages(action, options, deps, state) {
     await rm(base + '.json');
     throw reply.outcome === 'refused' ? refusal(reply) : new ImagesError('network_unavailable');
   }
+  // A receipt replay never reaches this point. A reporting error must never trigger a paid retry.
+  if(options.task){
+    const {usage}=await import('./usage.mjs');
+    const scope={project,task:options.task,stage:'assets'};
+    try{
+      if(!reply.tokens||reply.tokens.total===undefined)throw new Error('No token counters');
+      await usage('record',{...scope,events:[{provider:'gemini',id:job.id,...reply.tokens}]});
+    }catch{
+      await usage('record',{...scope,missingId:'gemini:'+job.id}).catch(()=>console.error('Image token tracking unavailable. Do not retry the generation.'));
+    }
+  }
   if (reply.outcome === 'image') job.image = await inspect(reply.bytes).catch(() => null);
   if (!job.image) {
     job.status = reply.outcome === 'uncertain' ? 'uncertain' : 'rejected';
@@ -285,6 +296,7 @@ async function apiImages(action, options, deps, state) {
 // A downloaded image joins the project's asset manifest under its request ID, with its sidecar as provenance.
 // A repeat of the same request records nothing new.
 export async function images(action, options = {}, deps = {}) {
+  if(options.task!==undefined&&!/^[a-f0-9]{32}$/.test(options.task))throw new Error('Invalid usage task ID');
   if (action === 'generate') await (await import('./assets.mjs')).checkGeneratable(options);
   const result = await provide(action, options, deps);
   if (['generate', 'download'].includes(action) && result?.status === 'downloaded' && options.project)

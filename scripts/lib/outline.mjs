@@ -22,10 +22,11 @@ const marker='<!-- harness-slides draft -->';
 export const outlineContract=`Outline v1 (AI-owned; words and decisions, no layout).
 {version:1,title,audience?,delivery?:live|reading,minutes?,direction?:DIRECTION,layouts?:{cover?,section?,closing?},material?:[paths or notes],house?:[lines],approval?:[lines],slides:[SLIDE]}
 SLIDE cover: {id,kind:cover,title,subtitle?,detail?,notes?}. section: {id,kind:section,title,subtitle?,notes?}. closing: {id,kind:closing,title,notes?}.
-SLIDE content: {id,kind:content,title,understand,relation,focal?,rhythm?,points:[{label?,text?,parts?:[short labels]}],caveat?,source?,provenance?,notes?,sources:[one or more IDs]}.
+SLIDE content: {id,kind:content,title,understand,relation,visual?,focal?,rhythm?,points:[{label?,text?,parts?:[short labels]}],caveat?,source?,provenance?,notes?,sources:[one or more IDs]}.
 title is the claim, short enough for the brand's title lines. understand is one sentence: what the audience must leave the slide knowing.
 relation: ${relationNames.join('|')}. It says how the points relate; a relation other than quantity or none needs two or more points.
 focal names the point of the slide in words. Give the label of one of the points, or a short statement of its own, which is then shown on the slide too. Leave it out when the slide lists or compares equals.
+visual describes the composition and why it fits, including selected library icons. It goes only into build briefs. Keep internal blueprint slide references in provenance.
 rhythm: anchor for structure, dense for information (the default), breathing for a pause. Four dense slides in a row is a finding; lighten one and mark it breathing, or put a section slide between.
 points are the real units, counted from the content: a label, a line of text, or both. For quantity the first point's label is the figure. parts are optional short labels (a few words each) a diagram may put in separate nodes, such as the three prerequisites a sentence lists; the sentence itself is shown whole or kept in the notes, never split across nodes.
 caveat is one line, and source is one line naming where the claim comes from; both are shown at the foot of the slide. source is a citation the audience can follow, such as a document title; finding, objective or research IDs go in provenance, which is never drawn and joins the speaker notes. notes are for the speaker and are shown under the slide in the draft. sources are one or more IDs naming what the slide rests on: a section of the source material, or one ID such as request or author_knowledge.
@@ -65,7 +66,7 @@ export async function checkOutline(outline,contract,{fonts}={}) {
     try{validateComposition({version:1,title:'direction',direction:outline.direction,slides:[{id:'direction_probe',title:'t',sources:['s'],canvas:{type:'text',id:'direction_text',text:'t'}}]},contract);}catch(error){fail('outline',error.message);}
   }
   if(!Array.isArray(outline.slides)||!outline.slides.length||outline.slides.length>100){fail('outline','provide 1–100 slides');throw new Error(problems.join('\n'));}
-  const ids=new Set(),fields={cover:['subtitle','detail'],section:['subtitle'],closing:[],content:['understand','relation','focal','rhythm','points','caveat','source','provenance','sources']};
+  const ids=new Set(),fields={cover:['subtitle','detail'],section:['subtitle'],closing:[],content:['understand','relation','visual','focal','rhythm','points','caveat','source','provenance','sources']};
   for(const [index,s] of outline.slides.entries()) {
     const where=str(s?.id)?s.id:`slide ${index+1}`;
     if(!s||typeof s!=='object'||Array.isArray(s)){fail(where,'each slide is an object');continue;}
@@ -74,7 +75,7 @@ export async function checkOutline(outline,contract,{fonts}={}) {
     for(const key of Object.keys(s))if(!['id','kind','title','notes',...fields[s.kind]].includes(key))fail(where,`a ${s.kind} slide has no ${key}`);
     if(!str(s.title))fail(where,'provide the title');
     else if(codeSpans(s.title).code.length)fail(where,'a title is a plain-English claim: name the setting in words, and show the field, command or file name as a code span in the points');
-    for(const key of ['subtitle','detail','notes','caveat','source','focal','provenance'])if(s[key]!==undefined&&!str(s[key]))fail(where,`provide ${key} text or omit it`);
+    for(const key of ['subtitle','detail','notes','caveat','source','focal','visual','provenance'])if(s[key]!==undefined&&!str(s[key]))fail(where,`provide ${key} text or omit it`);
     if(s.detail!==undefined&&s.subtitle===undefined)fail(where,'detail needs a subtitle before it');
     if(s.kind!=='content')continue;
     if(!str(s.understand))fail(where,'say in one sentence what the audience must understand');
@@ -287,6 +288,10 @@ export async function startOutlineFile({file,brand,output,fonts}) {
   output=resolve(output);await mkdir(output,{mode:0o700});await mkdir(join(output,'briefs'),{mode:0o700});
   const save=(name,text)=>writeFile(join(output,name),text,{flag:'wx',mode:0o600}),parts=[],table=[];
   if(!brand){brand=join(output,'brand-contract.json');await save('brand-contract.json',JSON.stringify(contract,null,2)+'\n');}
+  const creative=`## Creative pass
+
+Draw each takeaway in the form that explains it best. Keep blueprint labels and instructions out of visible copy. Compare layouts across the deck and justify deliberate repetition.
+${contract.design.slides.icon?.library?'Search and preview approved library icons. Use matching editable icons consistently, and record chosen IDs or why none fit.':'Respect the available assets. Never invent a brand icon.'}`;
   const composition=slides=>JSON.stringify({version:1,title:outline.title,direction:outline.direction,slides},null,2)+'\n';
   const fixed=s=>({id:s.id,title:s.title,layout:outline.layouts[s.kind],...(s.subtitle?{subtitle:s.subtitle}:{}),...(s.detail?{detail:s.detail}:{}),...(s.notes?{notes:s.notes}:{}),sources:['outline'],brief:{rhythm:'anchor'}});
   // A brief is read later, perhaps after an update: it names the stable installed address, not this version's folder.
@@ -323,6 +328,8 @@ ${(outline.material??[]).map(m=>`- Source material: ${m}`).join('\n')}
 ${JSON.stringify(outline.direction)}
 \`\`\`
 
+${creative}
+
 ## House style
 ${house.length?house.map(line=>`\n- ${line}`).join(''):'\nNone given beyond the direction.'}
 
@@ -332,6 +339,7 @@ Prefix every node and edge ID you create with \`s${n}_\`. Slide IDs, titles, wor
 ${group.map((s,k)=>`
 ${k+1}. **\`${s.id}\`: "${s.title}"**
    - The audience must understand: ${s.understand}
+   - Visual idea (never slide copy): ${s.visual??'Choose a form that shows this relation and explain the choice.'}
    - Relation \`${s.relation}\`${s.rhythm?`, rhythm \`${s.rhythm}\``:''}. ${s.focal?`The point of the slide: ${s.focal}.`:'No focal point: it compares equals.'}
 ${(s.points??[]).map(p=>`   - ${[p.label,p.text].filter(Boolean).join(': ')}${p.parts?` (short node labels you may use: ${p.parts.map(x=>`"${x}"`).join(', ')})`:''}`).join('\n')}${s.caveat?`\n   - Caveat, to set on the slide as \`caveat\`: "${s.caveat}"`:''}${s.source?`\n   - Source line, to set on the slide as \`source\`: "${s.source}"`:''}${s.provenance?`\n   - Provenance, to set on the slide as \`provenance\` (speaker notes only, never drawn): ${s.provenance}`:''}${s.notes?`\n   - Speaker notes, to go in the slide's \`notes\`: ${s.notes}`:''}
    - Sources: ${JSON.stringify(s.sources)}`).join('\n')}
@@ -373,8 +381,14 @@ ${outline.approval?.length?outline.approval.map(line=>`> ${line}`).join('\n>\n')
 ${JSON.stringify(outline.direction)}
 \`\`\`
 
+${creative}
+
 ## House style
 ${house.length?house.map(line=>`\n- ${line}`).join(''):'\nNone given beyond the direction.'}
+
+## Visual decisions
+
+${outline.slides.filter(s=>s.kind==='content').map(s=>`- ${s.id} — ${s.visual??'Record the visual idea and its purpose.'}`).join('\n')}
 
 ## Parts
 

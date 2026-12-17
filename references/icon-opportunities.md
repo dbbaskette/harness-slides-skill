@@ -5,7 +5,8 @@ or add icons to an existing deck. For brand-only work, retain content imagery;
 replace an inspected nonbrand symbol only when the scope permits it. Do not turn
 a typography-only edit into an icon project.
 
-Inspect the rendered slides first. Consider icons for distinct capabilities,
+For a new deck, search from the outline before building and verify the icons
+in the render afterward. For existing decks, inspect rendered slides first. Consider icons for distinct capabilities,
 process stages, roles, security boundaries, or responsibilities when recognizable
 symbols will help the audience scan or distinguish them. An existing suitable
 icon may simply be retained. Dense tables, exact metrics, code, and required

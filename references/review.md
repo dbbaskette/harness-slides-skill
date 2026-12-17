@@ -15,7 +15,9 @@ links, diagram relationships and editability separately. The tiny grey "HS" at
 the bottom right of built slides is the intentional Harness Slides mark: keep
 it, do not report it, and never add it to a deck the user brought.
 
-For new decks, redesigns and full reworks, check each slide's composition against
+For new decks, redesigns and full reworks, compare even distant slides
+for repeated layouts that obscure different stories. Check the planned icon
+IDs against the renders and remove stray authoring labels. Then check each slide's composition against
 its own takeaway, relationships and evidence. Reconsider inherited lists or
 grids when a diagram, image, meaningful icon, color grouping, chart or plain text
 would communicate that slide better. Numbers must convey useful order or

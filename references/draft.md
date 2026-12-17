@@ -42,6 +42,11 @@ Bind actual answers to any design session.
 
 ## Start the build
 
+Run the [creative pass](design.md) now. Record each content slide’s `visual`
+and the [icon search](icon-opportunities.md) decisions in `house`. Keep internal
+blueprint references in `provenance` or `sources`. Only audience citations
+belong in `source`. Keep authoring directions out of the visible copy.
+
 Add source `material`, direction, house rules and cover, section and closing
 layouts from `compose layouts`. Refresh the draft to show the direction.
 

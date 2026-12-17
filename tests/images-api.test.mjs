@@ -288,3 +288,17 @@ test('the earlier generateContent request shape is one flag away and is recorded
   await assert.rejects(() => f.generate({ ...f.slide(6), api: 'generate-content' }), code('no_image_returned'));
   assert.ok(!(await written(f.base)).includes(key));
 });
+
+test('Gemini usage covers both APIs, missing counts and replay without another charge',async t=>{
+  const {usage}=await import('../scripts/lib/usage.mjs'),f=await fixture(t),task='b'.repeat(32);
+  const success=await image(png)().json();
+  f.reply=json({...success,usage:{total_input_tokens:10,total_output_tokens:20,total_tokens:36,total_cached_tokens:3}});
+  await f.generate({task});await f.generate({task});
+  f.reply=json({candidates:[{content:{parts:[{inlineData:{data:png.toString('base64')}}]}}],usageMetadata:{promptTokenCount:5,candidatesTokenCount:9,totalTokenCount:14}});
+  await f.generate({...f.slide(5),task,api:'generate-content'});
+  f.reply=image(png);
+  await f.generate({...f.slide(6),task});
+  const report=await usage('report',{project:f.project,task});
+  assert.equal(f.calls.length,3);assert.equal(report.providers.gemini.total,50);
+  assert.equal(report.tokens.cacheRead,3);assert.equal(report.coverage,'partial');assert.equal(report.byStage[0].missingRequests,1);
+});

@@ -3,7 +3,11 @@
 Run [compose preview](compositions.md) on the finished build without `--slide`.
 Give an independent reviewer only the preview directory where delegation is
 available and permitted. Otherwise review as `author`. Inspect `contact-sheet.png`
-and each native image.
+and each native image. Compare layouts across the full sheet, including
+nonadjacent slides. Redesign repeated boxes and arrows that hide different
+relationships. Document the purpose of deliberate repetition. Check that
+planned library icons appear consistently and internal draft labels stayed
+out of visible copy. Log exceptions in the brief.
 
 Copy the answer template in `critic.json` to `answers.json` and fill it. Include
 each slide once, eight boolean answers, a specific inspection note and a matching

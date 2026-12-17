@@ -24,6 +24,13 @@ Install
      ~/Library/Application Support/Harness Slides Bundle/Harness Slides Cheat Sheet.pdf
      (open it with:  open ~/Library/"Application Support/Harness Slides Bundle/Harness Slides Cheat Sheet.pdf")
 
+Deck creation
+  Markdown sets the story. The skill chooses visuals, checks the brand icon library
+  and reviews the rendered slides for repetition.
+  The usage report counts available tokens by stage. During tracked stages it reads
+  new entries from the active local session log and saves counts without prompts.
+  To disable log reading, start Claude Code with HARNESS_SLIDES_USAGE=off claude.
+
 Branding (Harness Brand): name the brand in the request. Installed brands:
   @BRAND_NAMES@
   /harness-slides Create a TrueSource-branded Google Slides deck from notes.md and save it to my Google Drive

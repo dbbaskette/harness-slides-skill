@@ -35,8 +35,8 @@ export async function measureContext() {
   outputs.imageDownload = JSON.stringify({status:'downloaded',id:'deck-slide-04-v1',path:'<project>/assets/slide-04.png',width:1536,height:1024,sha256:createHash('sha256').update('sample image bytes').digest('hex'),metadata:'<project>/assets/slide-04.image.json'}) + '\n';
   const samples = Object.fromEntries(Object.entries(outputs).map(([name, value]) => [name, count(value)]));
   const path = (paths, helpers = []) => readingPath(paths, files, samples, helpers);
-  const entry = ['SKILL.md'];
-  const creative = [...entry, 'references/design.md', 'references/design-walkthrough.md'];
+  const entry = ['SKILL.md','references/usage.md'];
+  const creative = [...entry, 'references/design.md', 'references/icon-opportunities.md', 'references/design-walkthrough.md'];
   const design = [...creative, 'references/proposal.md', 'references/authoring.md', 'references/design-records.md'];
   const deliver = 'references/compose-deliver.md';
   const review = 'references/review.md';

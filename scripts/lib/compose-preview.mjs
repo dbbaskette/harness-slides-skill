@@ -55,6 +55,17 @@ export async function screenComposition({scene,structure={groups:[],connectors:[
   // Deck-level discipline: one direction for the whole deck, a brief per content slide, and a rhythm that varies.
   const briefs=new Map((structure.briefs??[]).map(b=>[b.slide,b])),content=scene.slides.filter(s=>!templated.has(s.id));
   if(!structure.direction&&content.length)findings.push({slide:content[0].id,severity:'info',code:'no-direction',detail:'This deck has no direction. Decide once which color means "look here", which is the neutral and what each other color stands for, so every slide follows the same rules.'});
+  const patterns=new Map();
+  for(const slide of content){
+    if(slide.elements.filter(e=>e.role!=='title').length<2)continue;
+    const key=signature(slide);
+    if(!patterns.has(key))patterns.set(key,[]);
+    patterns.get(key).push(slide.id);
+  }
+  for(const ids of patterns.values())if(ids.length>=3)findings.push({slide:ids[0],relatedSlides:ids.slice(1),severity:'warn',code:'repeated-layout',
+    detail:`The same layout occurs on ${ids.length} content slides. Check the whole sequence. Show each distinct relationship visually or explain the comparison in the brief.`});
+  if(structure.hasIconLibrary&&!structure.icons?.length&&content.length)findings.push({slide:content[0].id,severity:'info',code:'icon-opportunities',
+    detail:'This brand has a library and no native icons are used. Check the concept search, use matching icons where helpful or record why none fit.'});
   // A long deck needs colors that mean something. Without meanings the build fell back on supporting colors from the brand.
   if(structure.direction&&!Object.keys(structure.direction.meanings??{}).length&&content.length>10)findings.push({slide:content[0].id,severity:'warn',code:'no-meanings',detail:`This deck has ${content.length} content slides and its direction gives no color a meaning, so cards can only be told apart by position.${structure.supporting?.length?` The build allowed the brand's supporting colors (${structure.supporting.join(', ')});`:''} Name two or three meanings in the direction, such as one product or one state, and fill tint or bar cards with them.`});
   // An approved sentence chopped into nodes. In a deck read without a presenter it misleads, so it blocks delivery.
@@ -290,7 +301,7 @@ async function renderCompositionPreview({file,output,slide,'file-id':fileId,'new
       const briefs=new Map((structure.briefs??[]).map(b=>[b.slide,b]));
       review.critic=join(output,'critic.json');
       await writeFile(review.critic,JSON.stringify({schema:2,deckSha256,...(review.contactSheet?{contactSheet:'contact-sheet.png'}:{}),questions:criticQuestions,grades,
-        instructions:'For a reviewer who did not write these slides. Look at the contact sheet for the deck as a whole, then each image at full size. Answer every question for every slide; a focal of null means the slide compares equals and needs no emphasis. Each no is a finding with a severity and one sentence on what is wrong. Judge only what is visible. Do not propose changes to brand colors or to what a slide says.',
+        instructions:'For a reviewer who did not write these slides. Look at the contact sheet for the deck as a whole, then each image at full size. Check distant slides for repeated layouts, overlooked icon opportunities, and visible blueprint labels. Answer every question for every slide; a focal of null means the slide compares equals and needs no emphasis. Each no is a finding with a severity and one sentence on what is wrong. Judge only what is visible. Do not propose changes to brand colors or to what a slide says.',
         slides:await Promise.all(slides.map(async s=>({number:s.number,id:s.id,title:s.title,image:s.image.split(/[\\/]/).at(-1),imageSha256:hash(await readFile(s.image)),...(briefs.get(s.id)?.relation?{relation:briefs.get(s.id).relation,focal:briefs.get(s.id).focal??null}:{}),rhythm:briefs.get(s.id)?.rhythm??'dense'}))),
         answer:{deckSha256,reviewer:'independent|author',slides:[{id:'SLIDE_ID, once for every slide',answers:'eight true or false values, in the order of the questions',note:'What you inspected on this slide, in a sentence.'}],findings:[{slide:'SLIDE_ID',question:1,severity:'critical|major|minor',note:'What is wrong, in a sentence.',fix:'Optional: what would fix it.'}],weakest:['up to three slide IDs']}})+'\n',{flag:'wx',mode:0o600});
     }

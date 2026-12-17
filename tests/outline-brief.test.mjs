@@ -27,3 +27,13 @@ test('a brief previews through the shared pool, sized for every section, and ret
     assert.equal(poolSize(String(size)),size);
   }
 });
+
+test('visual intent travels to both builders independently of slide copy',async t=>{
+  const visual='Use a patch timeline to expose handoffs.',slide={...content(1),visual};
+  const {briefs,record}=await start(t,outline([slide]));
+  for(const text of [briefs[0],record]){
+    assert.ok(text.includes(visual));
+    assert.match(text,/Creative pass/);
+  }
+  await assert.rejects(start(t,outline([{...slide,visual:42}])),/visual text/);
+});

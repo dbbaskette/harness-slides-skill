@@ -150,6 +150,7 @@ test('text on a filled card is judged against the card, and an icon the color of
   const {scene,structure}=await compileComposition(comp,c);
   // Font availability is screened separately; this fixture checks background contrast.
   const findings=await screenComposition({scene,structure,native:[{id:'card_slide',unattached:[],icons:[{id:'dark_icon',colors:['2867B2','FFFFFF']}]}]}),codes=id=>findings.filter(f=>f.object===id&&f.code!=='font-unavailable').map(f=>f.code);
+  assert.ok(structure.hasIconLibrary);assert.ok(!findings.some(f=>f.code==='icon-opportunities'));
   assert.deepEqual(codes('dark_text'),[]);assert.deepEqual(codes('pale_text'),['contrast']);assert.deepEqual(codes('dark_icon'),['icon-blends-into-fill']);
 });
 
@@ -167,7 +168,14 @@ test('screens ask for a direction and briefs, and notice dense runs and label ti
   assert.ok(codes(first,'slide_aa').includes('no-direction'));assert.ok(codes(first,'slide_aa').includes('no-brief'));assert.ok(codes(first,'slide_aa').includes('label-title'));
   const direction={focal:'headingPrimary',neutral:'canvasSecondary'},dense={relation:'contrast',rhythm:'dense'};
   const run={version:1,title:'Deck',direction,slides:[...['aa','bb','cc','dd','ee'].map(n=>page(n,`Team ${n} owns one part of the system`,dense)),{...page('ff','A pause before the next part',{relation:'contrast',rhythm:'breathing'})}]};
-  const found=await screenComposition(await compileComposition(run,c));
+  const built=await compileComposition(run,c);
+  const found=await screenComposition(built);
+  assert.ok(!found.some(f=>f.code==='icon-opportunities'));
+  built.structure.hasIconLibrary=true;
+  built.scene.slides[1].elements.at(-1).x+=42;
+  const audit=await screenComposition(built);
+  assert.ok(audit.some(f=>f.code==='icon-opportunities'));
+  assert.deepEqual(audit.find(f=>f.code==='repeated-layout').relatedSlides,['slide_cc','slide_dd','slide_ee','slide_ff']);
   assert.ok(!found.some(f=>['no-direction','no-brief','label-title'].includes(f.code)));
   assert.deepEqual(found.filter(f=>f.code==='dense-run').map(f=>f.slide),['slide_dd','slide_ee']);
 });
