@@ -17,11 +17,20 @@ and external permissions. Default to Google Slides via editable PPTX import.
 Honor PowerPoint requests. Use one selected brand contract or template, or
 neutral defaults.
 
+Start [usage tracking](references/usage.md) on the content project before
+analysis. Mark stage changes, and report measured tokens and gaps at delivery.
+
 ## Load only the current step
 
 A request to turn Markdown (`.md`) into slides starts a **new deck**, even
 when the user names a brand. Read the blueprint and [draft](references/draft.md)
 from it. Do not ask for an existing PowerPoint or Google Slides deck.
+
+For every new deck or redesign, run the [creative pass](references/design.md)
+before building. Preserve the message and explicit art direction. Design the
+visuals independently of Markdown formatting. Search and preview the approved
+[icon library](references/icon-opportunities.md) for meaningful concepts,
+use matching icons and review the whole deck for repetitive layouts.
 
 For changes to an existing deck, confirm scope and slides via
 [intake](references/intake.md) and work on a copy. Use compact inspections,

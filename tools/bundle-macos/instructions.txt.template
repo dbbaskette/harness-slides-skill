@@ -11,6 +11,9 @@ INTERNAL USE ONLY: this zip contains internal company brand assets. Do not share
 or anything in it, outside the company.
 
 
+The delivery report counts tokens from new entries in the active local session
+log. To turn off log reading, start Claude Code with HARNESS_SLIDES_USAGE=off claude.
+
 1. DOWNLOAD
    Download the zip (about @SIZE_MB@ MB):
    @LINK@

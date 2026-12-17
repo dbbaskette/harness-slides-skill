@@ -8,6 +8,13 @@ agent handles the story, design, build, and visual review.
 
 [Get started](#get-started) · [Edit in Studio](#edit-in-studio) · [Update Harness Slides](#update-harness-slides)
 
+A Markdown blueprint can be your starting point. The agent designs each
+slide around its takeaway, searches the selected brand’s icon library, and
+checks the rendered deck for repetition. The [usage report](references/usage.md)
+shows measured tokens by stage and flags gaps. By default the helper reads
+new local log entries for the active Claude Code or Codex session during
+tracked stages. Set `HARNESS_SLIDES_USAGE=off` to disable log reading.
+
 ## Get started
 
 ### 1. Install

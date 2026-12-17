@@ -20,7 +20,7 @@ choice of runtime version. The built-in slide editor lives in this repository.
 [Follow startup](#follow-startup) · [Look up code and tests](#look-up-code-and-tests) ·
 [Check saved state](#check-saved-state) · [Plan an update](#plan-an-update)
 
-This map covers the 1.9.1 source tree and flags [version differences](#version-differences)
+This map covers the 1.10.0 source tree and flags [version differences](#version-differences)
 that matter when diagnosing an installation. Check the [package](../package.json)
 and the runtime reported for the task before comparing behavior.
 
@@ -125,6 +125,7 @@ elsewhere. Test names refer to [tests/](../tests/) with `.test.mjs` appended.
 
 | Command or decision | Guidance and implementation | Focused tests |
 | --- | --- | --- |
+| `usage stage/record/report` | [Usage](../references/usage.md) → [usage.mjs](../scripts/lib/usage.mjs) counts current-session events between stage boundaries and deduplicates worker imports. [Images](../scripts/lib/images.mjs) records Gemini counters on new requests. | `usage`, `images-api` |
 | `outline contract/check/draft/start` | [Draft](../references/draft.md) → [outline.mjs](../scripts/lib/outline.mjs) owns the schema, checks, HTML and project setup. [draft-feedback.mjs](../scripts/lib/draft-feedback.mjs) owns the draft's comment UI. | `outline`, `outline-brief`, `workflow-integrity` |
 | `design propose/respond/status/check/present` | [Design](../references/design.md), [proposal](../references/proposal.md) and [records](../references/design-records.md) → [design-session.mjs](../scripts/lib/design-session.mjs) tracks questions, replies and revisions. [slide-decisions.mjs](../scripts/lib/slide-decisions.mjs) validates slide intent. | `design-session`, `visual-contract`, `creative-workspace` |
 | Brand roles and templates | [Brand add-ons](../references/brand-addons.md) → [brand-contract.mjs](../scripts/lib/brand-contract.mjs) checks source hashes and loads [neutral defaults](../guidance/unbranded-design.json). [template-routing.mjs](../scripts/lib/template-routing.mjs) handles `template choose`. `template inspect` reads the native file. | `engine`, `pptx-native`, `visual-contract` |

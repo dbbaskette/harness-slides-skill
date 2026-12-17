@@ -409,7 +409,7 @@ export async function compileComposition(comp,contract,{fonts}={}) {
   // Author text becomes the words drawn and the ranges set in the code font. The code font is found only when needed.
   let usedCode=false;const say=raw=>{const {text,code}=codeSpans(raw);if(!code.length)return {text};usedCode=true;return {text,code};};
   if(JSON.stringify(comp).includes('`'))await measure.code();
-  const scene={version:2,title:comp.title,mode:'new',canvas:sl.canvas,theme:brandTheme(contract),slides:[]},structure={groups:[],connectors:[],icons:[],layouts:[],adjusted:[],reading:[],unspoken:[],direction:comp.direction??null,...(summary.supporting?.length?{supporting:summary.supporting}:{}),briefs:[]},room=[],dir=comp.direction;
+  const scene={version:2,title:comp.title,mode:'new',canvas:sl.canvas,theme:brandTheme(contract),slides:[]},structure={groups:[],connectors:[],icons:[],...(sl.icon?.library?{hasIconLibrary:true}:{}),layouts:[],adjusted:[],reading:[],unspoken:[],direction:comp.direction??null,...(summary.supporting?.length?{supporting:summary.supporting}:{}),briefs:[]},room=[],dir=comp.direction;
 
   const style=n=>roles[n.textRole??bodyRole];
   // Text and icons keep their own size; everything else shares the space that is left.

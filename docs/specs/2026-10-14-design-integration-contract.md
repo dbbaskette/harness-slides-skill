@@ -116,6 +116,7 @@ or reused. A runtime without `capabilities` (0.13.1 and earlier) has none of the
 | `studio-compare` | Studio compares the draft to a local LibreOffice rendering of the verified saved PowerPoint. |
 | `studio-data` | Studio edits table cells and chart categories, series, values, units and source within existing dimensions. |
 | `studio-lazy-slides` | Studio requests slide markup on demand and loads only nearby thumbnails. |
+| `task-usage` | [Stage checkpoints, request imports and token reports](../../references/usage.md) scoped to one task. |
 | `verified-draft-inspection-reuse` | Opt-in context-bound draft inspection evidence, changed/neighbor scope and explicit final consistency. |
 
 ## Proposal schema 2

@@ -205,8 +205,8 @@ test('the preview screen reports split points as blocking in a reading deck',asy
 });
 
 test('a source line is a citation for the audience; internal provenance belongs in notes',async t=>{
-  for(const internal of ['Finding g3; Tanzu HA 4.5','Findings g2, g3; PGD 6.5.0','Blueprint O1–O9; learner guide objectives','research:g4','O4','Research g4/f9/f10/f25'])assert.ok(internalSource(internal),internal);
-  for(const citation of ['Tanzu for Postgres 4.5 documentation','PostgreSQL 18 documentation, continuous archiving','EDB Postgres Distributed 6.5 release notes','Learner guide chapter 2','S3-compatible storage guide'])assert.ok(!internalSource(citation),citation);
+  for(const internal of ['Internal enablement blueprint, slide 4','sales.md slide 2','Finding g3; Tanzu HA 4.5','Findings g2, g3; PGD 6.5.0','Blueprint O1–O9; learner guide objectives','research:g4','O4','Research g4/f9/f10/f25'])assert.ok(internalSource(internal),internal);
+  for(const citation of ['Cloud Architecture Blueprint, 2026','Tanzu for Postgres 4.5 documentation','PostgreSQL 18 documentation, continuous archiving','EDB Postgres Distributed 6.5 release notes','Learner guide chapter 2','S3-compatible storage guide'])assert.ok(!internalSource(citation),citation);
   const c=brand(),{scene,structure}=await compileComposition(deck({type:'text',id:'only_words',text:'Words that are enough.'},{source:'Finding g3; Tanzu HA 4.5',brief:{relation:'none'}}),c);
   const f=(await screenComposition({scene,structure})).find(x=>x.code==='internal-source');assert.ok(f);assert.equal(f.object,'slide_one_source');assert.match(f.detail,/provenance/);
   // provenance is never drawn; it goes into the speaker notes.

@@ -2,7 +2,8 @@
 
 Harness Slides loads guidance for the selected task, output format and optional
 brand. These counts cover routed instructions and representative helper results.
-Source material, image pixels and conversation add separately.
+Source material, image pixels and conversation add separately. For observed
+per-task counts, see [usage reporting](../references/usage.md).
 
 <!-- CONTEXT-USAGE:START -->
 Measured with `cl100k_base`; cumulative instruction counts, including a normalized
@@ -12,18 +13,18 @@ representative guidance-start response. Bootstrap activation is shown separately
 | --- | ---: |
 | Discovery metadata | 57 |
 | Installed bootstrap | 306 |
-| Bootstrap + current guidance entry | 1,117 |
-| Scoped PPTX edit + final review | 3,347 |
-| New PPTX deck from native template + review | 6,564 |
-| Draft stage only: outline + contract | 2,909 |
-| New composed deck: draft, then build | 7,585 |
-| Parallel build, lead | 6,978 |
-| Parallel build, each worker | 5,205 |
-| Recreate a source: intake, build + review | 7,221 |
-| New PPTX scene + contract + review | 5,955 |
-| Content-led PPTX + selected component + review | 7,669 |
-| Font screening + structured critique + review | 3,287 |
-| Optional image guidance + download result | 2,507 |
+| Bootstrap + current guidance entry | 1,219 |
+| Scoped PPTX edit + final review | 4,021 |
+| New PPTX deck from native template + review | 7,985 |
+| Draft stage only: outline + contract | 3,659 |
+| New composed deck: draft, then build | 9,141 |
+| Parallel build, lead | 8,428 |
+| Parallel build, each worker | 5,413 |
+| Recreate a source: intake, build + review | 7,954 |
+| New PPTX scene + contract + review | 7,376 |
+| Content-led PPTX + selected component + review | 9,090 |
+| Font screening + structured critique + review | 3,961 |
+| Optional image guidance + download result | 3,151 |
 
 Intake, workspace, brand integration and image guidance load only when needed. Native-template
 authoring skips the scene contract; scene routes include its actual helper output.

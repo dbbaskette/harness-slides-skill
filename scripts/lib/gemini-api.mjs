@@ -40,6 +40,14 @@ async function call(path, { key, body, timeout, fetcher = fetch }) {
 // The cheapest authenticated request: unbilled model metadata. It confirms the key and the model name, not billing.
 export const checkModel = ({ key, model, fetcher }) => call('/models/' + model, { key, timeout: 30000, fetcher });
 
+// Keep only counters. The provider total can also include thought and tool tokens.
+function imageResult(bytes,u){
+  const result=bytes?{outcome:'image',bytes:Buffer.from(bytes,'base64')}:{outcome:'no_image'};
+  if(u)result.tokens={input:u.promptTokenCount??u.total_input_tokens,output:u.candidatesTokenCount??u.total_output_tokens,
+    cacheRead:u.cachedContentTokenCount??u.total_cached_tokens??0,total:u.totalTokenCount??u.total_tokens};
+  return result;
+}
+
 export async function generateImage({ key, model, text, references = [], aspectRatio, imageSize, api = 'interactions', fetcher }) {
   if (api === 'generate-content') {
     const reply = await call(`/models/${model}:generateContent`, { key, timeout: 300000, fetcher, body: {
@@ -47,7 +55,7 @@ export async function generateImage({ key, model, text, references = [], aspectR
       generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio, imageSize } } } });
     if (reply.outcome !== 'ok') return reply;
     const found = (reply.data.candidates?.[0]?.content?.parts ?? []).map(p => p?.inlineData ?? p?.inline_data).find(b => typeof b?.data === 'string');
-    return found ? { outcome: 'image', bytes: Buffer.from(found.data, 'base64') } : { outcome: 'no_image' };
+    return imageResult(found?.data,reply.data.usageMetadata);
   }
   const result = await call('/interactions', { key, timeout: 300000, fetcher, body: { model,
     input: [{ type: 'text', text }, ...references.map(r => ({ type: 'image', mime_type: r.mimeType, data: r.bytes.toString('base64') }))],
@@ -55,5 +63,5 @@ export async function generateImage({ key, model, text, references = [], aspectR
   if (result.outcome !== 'ok') return result;
   // Thought steps can carry draft images. Only model output counts, and its last image is the final one.
   const images = (result.data.steps ?? []).filter(s => s?.type === 'model_output').flatMap(s => s.content ?? []).filter(c => c?.type === 'image' && typeof c.data === 'string');
-  return images.length ? { outcome: 'image', bytes: Buffer.from(images.at(-1).data, 'base64') } : { outcome: 'no_image' };
+  return imageResult(images.at(-1)?.data,result.data.usage);
 }

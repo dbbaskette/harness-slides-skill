@@ -18,6 +18,9 @@ const usage=`  --version | version
   design present --project DIR --output REVIEW_DIR --revision HASH [--accept-findings]
     (--accept-findings: put a review with unresolved findings to the person, the findings listed; only their answer approves it)
     (design takes --json: a refusal is printed as JSON on stdout, exit 1)
+  usage stage --project DIR --task ID --stage analysis|design|assets|build|review|corrections|delivery
+  usage record --project DIR --task ID --stage STAGE --file events.json
+  usage report --project DIR --task ID [--slides N]
   delivery inspect --file scene.json [--format pdf|pptx|google-slides] [--companion PATH ...]
   outline contract [--brand brand-contract.json] | check --file outline.json [--brand brand-contract.json]
   outline draft --file outline.json [--brand brand-contract.json] --output draft.html
@@ -66,7 +69,7 @@ const usage=`  --version | version
     (review takes --json: a refusal is printed as JSON on stdout, exit 1)
   icons copy --plan icon-copy.json
   images status|check [--provider gemini-api|gemini-web]   (default gemini-api: paid, needs GEMINI_API_KEY)
-  images generate --project DIR --id ID --prompt-file brief.txt --output assets/image.png [--alt TEXT] [--style art-style.txt] [--aspect 16:9] [--size 1K|2K|4K] [--reference image.png] [--model NAME] [--api interactions|generate-content] [--provider NAME]
+  images generate --project DIR [--task ID] --id ID --prompt-file brief.txt --output assets/image.png [--alt TEXT] [--style art-style.txt] [--aspect 16:9] [--size 1K|2K|4K] [--reference image.png] [--model NAME] [--api interactions|generate-content] [--provider NAME]
   images download --project DIR --id ID [--alt TEXT] [--provider NAME]
     (a downloaded image is recorded in the project's asset manifest under its ID)
     (images takes --json: a refusal is printed as JSON on stdout, exit 1)
@@ -85,7 +88,7 @@ const legacyUsage=`  google snapshot --file-id ID --output snapshot.json
   workspace apply --project DIR [--dry-run]
   doctor --google-check [--file-id ID]`;
 // The index lists each command once; --help COMMAND prints that command's full usage lines.
-const summary=[['version','runtime address, version and capabilities (--version: the version only)'],['design','propose|status|check|respond|present: the per-slide design checkpoint'],['delivery','inspect: what each delivery format shows'],['outline','contract|check|draft|start: the draft outline'],['compose','contract|compile|layouts|merge|critique|sheet|render|preview: compositions'],['deck','contract|inspect|compile: typed component plans'],['scene','contract|validate'],['workspace','init|status|history|build|save|restore|repair|quality|critique'],['studio','local editing studio for a project'],['pptx','inspect|patch|compare|align|changes|render|compose'],['template','inspect|choose'],['layouts','search layout recipes'],['drive','check|export|import|pool: Google Drive'],['review','prepare, inspect, mark, assess and finalize a native review'],['icons','copy'],['images','status|check|generate|download'],['assets','add-supplied|icon|status|check'],['setup','images'],['doctor','check prerequisites'],['install','install this runtime']];
+const summary=[['version','runtime address, version and capabilities (--version: the version only)'],['design','propose|status|check|respond|present: the per-slide design checkpoint'],['usage','stage|record|report: task token counts and coverage'],['delivery','inspect: what each delivery format shows'],['outline','contract|check|draft|start: the draft outline'],['compose','contract|compile|layouts|merge|critique|sheet|render|preview: compositions'],['deck','contract|inspect|compile: typed component plans'],['scene','contract|validate'],['workspace','init|status|history|build|save|restore|repair|quality|critique'],['studio','local editing studio for a project'],['pptx','inspect|patch|compare|align|changes|render|compose'],['template','inspect|choose'],['layouts','search layout recipes'],['drive','check|export|import|pool: Google Drive'],['review','prepare, inspect, mark, assess and finalize a native review'],['icons','copy'],['images','status|check|generate|download'],['assets','add-supplied|icon|status|check'],['setup','images'],['doctor','check prerequisites'],['install','install this runtime']];
 export const help=`Harness Slides · brand-neutral editable decks
 Usage: node scripts/harness-slides.mjs COMMAND ACTION [options]
 Full usage of a command: --help COMMAND (legacy helpers: --help legacy)
@@ -126,7 +129,7 @@ export async function nativePreviews({fileId,output},deps={}) {
 export async function main(argv=process.argv.slice(2)) {
   if(argv.length===1&&argv[0]==='--version'){console.log(`Harness Slides ${(await runtimeVersion()).runtimeVersion}`);return;}
   const {values:v,positionals:p}=parseArgs({args:argv,allowPositionals:true,options:Object.fromEntries([
-    'review-context','brand','file','after','allow','plan','output','project','format','template','source','required','expected','note','version','slide','object','previews','mark','revision','status','port','file-id','folder-id','name','home','shared','query','id','limit','soffice','pdftoppm','pdfinfo','prompt-file','model','fonts','design-report','assessment','design-project','native-snapshot','decisions','quality-report'
+    'task','stage','slides','review-context','brand','file','after','allow','plan','output','project','format','template','source','required','expected','note','version','slide','object','previews','mark','revision','status','port','file-id','folder-id','name','home','shared','query','id','limit','soffice','pdftoppm','pdfinfo','prompt-file','model','fonts','design-report','assessment','design-project','native-snapshot','decisions','quality-report'
   ,'compiled','renderer','provider','style','aspect','size','api','mode','alt','restrictions','kind','asset-project','outline','pool-size'].map(k=>[k,{type:'string'}]).concat([['reference',{type:'string',multiple:true}],['companion',{type:'string',multiple:true}],['image',{type:'string',multiple:true}]],['finalize','help','json','dry-run','refresh','google-check','local-images','section','packets','accept-findings','new-preview-file','replace-edits'].map(k=>[k,{type:'boolean'}])))});
   const [command,action]=p;
   if(!(v.json&&(['design','assets','images','review'].includes(command)||command==='compose'&&['compile','preview'].includes(action))))return run(v,p);
@@ -146,7 +149,7 @@ export function slideNumbers(text) {
 }
 const seeHelp='See: node scripts/harness-slides.mjs --help';
 // Flags each action reads unconditionally; without one the action cannot run.
-const required={workspace:{init:['project','file'],save:['project','file','expected'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project'],critique:['project','assessment'],apply:['project']},design:{propose:['project','file'],status:['project'],check:['project'],respond:['project','file'],present:['project']},studio:['project'],pptx:{inspect:['file'],patch:['file','plan','output'],compare:['file','after'],align:['file'],changes:['file','after'],render:['file','output'],compose:['plan','output']},template:{inspect:['file','output'],choose:['file']},scene:{validate:['file']},deck:{inspect:['file'],compile:['file']},delivery:{inspect:['file']},icons:{copy:['plan']},google:{compile:['file','template','output'],notes:['file','template','output'],verify:['file','template']}};
+const required={usage:{stage:['project','task','stage'],record:['project','task','stage','file'],report:['project','task']},workspace:{init:['project','file'],save:['project','file','expected'],restore:['project','version','expected'],build:['project'],history:['project'],status:['project'],repair:['project','slide'],quality:['project'],critique:['project','assessment'],apply:['project']},design:{propose:['project','file'],status:['project'],check:['project'],respond:['project','file'],present:['project']},studio:['project'],pptx:{inspect:['file'],patch:['file','plan','output'],compare:['file','after'],align:['file'],changes:['file','after'],render:['file','output'],compose:['plan','output']},template:{inspect:['file','output'],choose:['file']},scene:{validate:['file']},deck:{inspect:['file'],compile:['file']},delivery:{inspect:['file']},icons:{copy:['plan']},google:{compile:['file','template','output'],notes:['file','template','output'],verify:['file','template']}};
 const placeholder={project:'DIR',expected:'DIGEST',version:'v000001',slide:'ID',output:'PATH'};
 const commandFlags={
   version:[],
@@ -155,6 +158,7 @@ const commandFlags={
     check:['project','json'],
     respond:['project','file','json'],
     present:['project','output','revision','accept-findings','json']},
+  usage:{stage:['project','task','stage'],record:['project','task','stage','file'],report:['project','task','slides']},
   delivery:{inspect:['file','format','companion']},
   outline:{contract:['brand','fonts'],
     check:['file','brand','fonts'],
@@ -174,7 +178,7 @@ const commandFlags={
   setup:{images:['provider']},
   images:{status:['provider','json'],
     check:['provider','json'],
-    generate:['project','id','prompt-file','output','reference','model','design-project','slide','provider','style','aspect','size','api','alt','json'],
+    generate:['project','task','id','prompt-file','output','reference','model','design-project','slide','provider','style','aspect','size','api','alt','json'],
     download:['project','id','provider','alt','json']},
   assets:{'add-supplied':['project','alt','source','restrictions','id','kind','json'],
     icon:['project','id','alt','brand','json'],
@@ -244,11 +248,12 @@ async function run(v,p) {
   if(command==='compose'&&action==='contract'){const m=await import('./lib/compose.mjs');console.log(m.composeContract+(v.brand?'\n'+await m.composeSizes(await json(v.brand),{fonts:v.fonts?await json(v.fonts):undefined}):''));return;}
   if(command==='version')result={...await runtimeVersion(),capabilities:[...capabilities]};
   else if(command==='design'){result=action==='propose'?await proposeDesign({project:v.project,plan:await json(v.file),expected:v.expected,mode:v.mode,brand:v.brand}):action==='respond'?await respondDesign({project:v.project,reply:await json(v.file)}):action==='check'?{...await getApprovedDesign(v.project),buildAllowed:true}:action==='present'?await presentDesign({project:v.project,review:v.output,revision:v.revision,acceptFindings:v['accept-findings']}):await designStatus(v.project);}
+  else if(command==='usage')result=await (await import('./lib/usage.mjs')).usage(action,v);
   else if(command==='delivery'){const {inspectDelivery}=await import('./lib/delivery.mjs');result=await inspectDelivery({scene:await json(v.file),format:v.format,companions:v.companion??[]});}
   else if(command==='outline'){const m=await import('./lib/outline.mjs');result=action==='check'?await m.checkOutlineFile(v):action==='draft'?await m.draftOutlineFile(v):await m.startOutlineFile(v);}
   else if(command==='compose'){const m=await import('./lib/compose-file.mjs');result=action==='layouts'?await (await import('./lib/pptx-native.mjs')).templateLayouts(v.brand?await json(v.brand):await (await import('./lib/brand-contract.mjs')).neutralBrandContract()):action==='merge'?await m.mergeCompositionFiles(v):action==='render'?await m.renderCompositionDir(v):action==='critique'?await (await import('./lib/compose-preview.mjs')).recordCritique(v):action==='sheet'?await (await import('./lib/contact-sheet.mjs')).sheetFiles(v):action==='preview'?await import('./lib/compose-preview.mjs').then(async p=>p.previewSummary(await p.previewComposition(v))):await m.compileCompositionFile(v);}
   else if(command==='deck'){const {componentContract,inspectDeckPlan,compileDeckFile}=await import('./lib/deck-plan.mjs');result=action==='contract'?componentContract(v.id):action==='inspect'?inspectDeckPlan(await json(v.file)):await compileDeckFile(v);}
-  else if(command==='setup'||command==='images') { if(action==='generate'&&v['design-project']){const approved=await getApprovedDesign(v['design-project']);if(!v.slide||!approved.plan.slides.some(s=>s.id===v.slide&&s.intent.visual.family==='generated-art'))throw new Error('Generate only the selected approved slide artwork');}const { images }=await import('./lib/images.mjs');try{result=await images(command==='setup'?'setup':action,{project:v.project,id:v.id,promptFile:v['prompt-file'],output:v.output,references:v.reference,model:v.model,provider:v.provider,style:v.style,aspect:v.aspect,size:v.size,api:v.api,alt:v.alt,slide:v.slide});}catch(error){if(error.name==='ImagesError'&&!error.problem)error.problem=imageProblem(error,{provider:v.provider??'gemini-api',asset:v.id??null,slide:v.slide??null});throw error;} }
+  else if(command==='setup'||command==='images') { if(action==='generate'&&v['design-project']){const approved=await getApprovedDesign(v['design-project']);if(!v.slide||!approved.plan.slides.some(s=>s.id===v.slide&&s.intent.visual.family==='generated-art'))throw new Error('Generate only the selected approved slide artwork');}const { images }=await import('./lib/images.mjs');try{result=await images(command==='setup'?'setup':action,{project:v.project,task:v.task,id:v.id,promptFile:v['prompt-file'],output:v.output,references:v.reference,model:v.model,provider:v.provider,style:v.style,aspect:v.aspect,size:v.size,api:v.api,alt:v.alt,slide:v.slide});}catch(error){if(error.name==='ImagesError'&&!error.problem)error.problem=imageProblem(error,{provider:v.provider??'gemini-api',asset:v.id??null,slide:v.slide??null});throw error;} }
   else if(command==='assets'){const m=await import('./lib/assets.mjs');result=action==='add-supplied'?await m.addSupplied({...v,file:subject}):action==='icon'?await m.recordIcon({...v,icon:subject}):action==='status'?await m.assetStatus(v):await m.checkAssets(v);}
   else if(command==='scene'&&action==='validate'){const s=await json(v.file);result={coverage:coverage(s,v.required?await json(v.required):[]),findings:sceneFindings(s)};}
   else if(command==='workspace') {

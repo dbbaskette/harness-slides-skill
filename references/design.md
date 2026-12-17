@@ -4,9 +4,28 @@ A slide is designed when its form follows from what it says. Work through each
 slide in this order; the [gallery](gallery.md) shows one finished example for
 each relation.
 
+## Creative pass
+
+Design the story visually before building. Preserve approved titles, wording,
+sequence, notes, evidence, brand and specific visual directions. Treat Markdown
+headings, bullets, tables and draft wireframes as clues about meaning. Choose
+composition, hierarchy, scale and imagery freely within those constraints.
+
+Record each slide's visual idea and why it helps in the outline's `visual`
+field or existing proposal. For example, four use cases can share a question
+style while showing a patch timeline, tangled handoffs, a searchable inventory
+and an AI access boundary. Keep the handoff duration prominent on the close.
+Use only relationships and quantities the source supports.
+
+For branded work search the approved library by concept, inspect actual
+candidates and use the matching editable icons. Carry a shared concept-to-ID
+list from overview to detail in `house` or the design brief. Record any missing
+library, unsuitable matches or deliberate omissions. Never force decorative
+icons. Include these decisions in the existing walkthrough.
+
 ## For each slide
 
-1. **Claim.** One takeaway, written as the title. Read down the titles alone:
+1. **Claim.** One takeaway, written as the title when wording is open. Read down the titles alone:
    they should give the deck's argument.
 2. **Units.** Count the real things on the slide from the content, never from a
    layout.
