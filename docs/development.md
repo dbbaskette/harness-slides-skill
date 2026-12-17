@@ -3,6 +3,9 @@
 Normal use happens through the agent. This guide covers working on the skill
 and its helper runtime from a source checkout.
 
+Use the [maintainer map](maintainer-map.md) to trace a request from skill
+selection through native output and find the code and tests for each step.
+
 ## Setup and checks
 
 ```sh
